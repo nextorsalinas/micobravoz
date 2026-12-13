@@ -2,17 +2,20 @@
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import hmac
 import json
+from pathlib import Path
 
 import httpx
 from fastapi.testclient import TestClient
 
 from app.config import Settings
 from app.main import create_app
-from app.models import normalize_expiration
+from app.models import CobroRecord, normalize_expiration
 from app.services.db import CobroRepository
+from app.services.gemini_live import SYSTEM_INSTRUCTION
 from app.services.parser import parse_orchestrator_with_rules, parse_with_rules
 from app.services.pey import PeyClient, verify_webhook_signature
 
@@ -25,8 +28,9 @@ def _test_settings(webhook_secret: str = "whsec_test_123") -> Settings:
         gemini_api_key="",
         gemini_live_model="gemini-2.5-flash-native-audio-preview-12-2025",
         gemini_text_model="gemini-2.5-flash",
-        gcp_project_id="",
-        firestore_collection="cobros",
+        aws_region="us-east-2",
+        dynamodb_cobros_table="",
+        dynamodb_citas_table="",
     )
 
 
@@ -73,8 +77,60 @@ def test_health_and_index_html() -> None:
     page = client.get("/")
     assert page.status_code == 200
     assert "CobraVoz" in page.text
-    for text_item in ("Peinados", "Cortes", "Uñas", "Maquillaje", "Servicio capilar", "Citas", "Adelantos", "Por cobrar"):
+    for text_item in (
+        "Peinados",
+        "Cortes",
+        "Uñas",
+        "Maquillaje",
+        "Servicio capilar",
+        "Citas",
+        "Adelantos",
+        "Por cobrar",
+        "Iniciar conversación",
+        "voice-pill-btn",
+        "orb-waves",
+    ):
         assert text_item in page.text
+    assert "voice-session-bar" not in page.text
+    assert "transcript-box" not in page.text
+    assert "realtime-dock" not in page.text
+    assert "bottom-sheet" not in page.text
+    assert "voice-status" not in page.text
+    assert "Reservas y citas agendadas del salón" in page.text
+    assert "Esperando adelanto" not in page.text
+    assert "al recibir el pago CoDi" not in page.text
+    assert "login-gate" in page.text
+    assert "hero-split" in page.text
+    assert "hero-panel-blue" in page.text
+    assert "hero-panel-photo" in page.text
+    assert "hero-salon.jpg" in page.text
+    assert "login-menu-btn" in page.text
+    assert "login-drawer" in page.text
+    assert "Agenda y cobra" in page.text
+    assert "POR VOZ" in page.text
+    assert "24/7 Activo" in page.text
+    assert "hero-examples" in page.text
+    assert "salon-pulse" in page.text
+    assert "hero-demo-btn" not in page.text
+    assert "hero-cta-demo-btn" not in page.text
+    assert "hero-salon-badge" not in page.text
+    assert "login-orb-emblem" not in page.text
+    assert "login-google-btn" not in page.text
+    assert "login-apple-btn" not in page.text
+    assert page.text.count("demo-access-btn") == 1
+    assert page.text.index("demo-access-btn") < page.text.index("login-form")
+    assert "Probar demo" in page.text
+    assert "Sin login" not in page.text
+    assert "cuenta de pruebas productiva" in page.text
+    assert "$0.01 MXN" in page.text
+    assert "movimientos reales no reembolsables" in page.text
+    assert 'class="splash hidden"' in page.text
+    assert "Pinker" in SYSTEM_INSTRUCTION
+    assert "pausado" in SYSTEM_INSTRUCTION.lower()
+    assert "codi" not in page.text.lower()
+    assert "pey" not in page.text.lower()
+    assert "codi" not in SYSTEM_INSTRUCTION.lower()
+    assert "pey" not in SYSTEM_INSTRUCTION.lower()
 
 
 def test_parser_categories_and_adelanto() -> None:
@@ -324,6 +380,8 @@ def test_pwa_manifest_and_service_worker() -> None:
 
     manifest_resp = client.get("/manifest.webmanifest")
     assert manifest_resp.status_code == 200
+    assert "codi" not in manifest_resp.text.lower()
+    assert "pey" not in manifest_resp.text.lower()
     manifest = manifest_resp.json()
     assert manifest["short_name"] == "CobraVoz"
     assert manifest["display"] == "standalone"
@@ -338,3 +396,199 @@ def test_pwa_manifest_and_service_worker() -> None:
         icon_resp = client.get(icon_path)
         assert icon_resp.status_code == 200
         assert icon_resp.content[:4] == b"\x89PNG"
+
+
+def test_get_cobro_by_id_and_not_found() -> None:
+    secret = "whsec_get"
+    settings = _test_settings(webhook_secret=secret)
+    app = create_app(
+        settings=settings,
+        repo=CobroRepository(settings, force_memory=True),
+        pey_client=PeyClient(settings, transport=_mock_pey_transport()),
+    )
+    client = TestClient(app)
+
+    missing = client.get("/api/cobros/no-existe-123")
+    assert missing.status_code == 404
+
+    created = client.post("/api/cobros/texto", json={"text": "Cobra $220 a Ana por corte"}).json()
+    fetched_pending = client.get(f"/api/cobros/{created['id']}")
+    assert fetched_pending.status_code == 200
+    assert fetched_pending.json()["estado"] == "pendiente"
+
+    payload = json.dumps(
+        {
+            "type": "codi.qr.payment_received",
+            "codiQrId": created["codi_qr_id"],
+            "transactionId": "01TXNGET",
+            "datePaid": 1790724818,
+        }
+    ).encode("utf-8")
+    sig = hmac.new(secret.encode("utf-8"), payload, hashlib.sha256).hexdigest()
+    wh = client.post(
+        "/webhooks/pey",
+        content=payload,
+        headers={"webhook-signature": f"v1,{sig}", "Content-Type": "application/json"},
+    )
+    assert wh.status_code == 200
+
+    fetched_paid = client.get(f"/api/cobros/{created['id']}")
+    assert fetched_paid.status_code == 200
+    assert fetched_paid.json()["estado"] == "pagado"
+    assert fetched_paid.json()["transaction_id"] == "01TXNGET"
+
+
+def test_voice_js_uses_ephemeral_token_endpoint() -> None:
+    root = Path(__file__).resolve().parent.parent
+    voice_js = root / "static" / "voice.js"
+    app_js = root / "static" / "app.js"
+    content = voice_js.read_text(encoding="utf-8")
+    app_content = app_js.read_text(encoding="utf-8")
+    assert "/api/voice/token" in content
+    assert "BidiGenerateContentConstrained" in content
+    assert "/ws/voice" not in content
+    assert "suppressNextAiTurn" not in content
+    assert "listo, el qr ya está en pantalla" in SYSTEM_INSTRUCTION.lower()
+    assert "moneda nacional" in SYSTEM_INSTRUCTION.lower()
+    assert 'currency: "MXN"' not in app_content
+
+
+def test_list_today_uses_cdmx_timezone(monkeypatch) -> None:
+    settings = _test_settings()
+    repo = CobroRepository(settings, force_memory=True)
+    monkeypatch.setattr("app.services.db._today_prefix", lambda: "2026-12-13")
+
+    # 01:00 UTC on Dec 14 == 19:00 CDMX (UTC-6) on Dec 13 -> belongs to Dec 13 CDMX
+    repo.create_cobro(
+        CobroRecord(
+            id="cobro-mx-night",
+            codi_qr_id="qr-mx-1",
+            num_ref="11111",
+            amount=180.0,
+            concept="Corte nocturno",
+            cliente="Sofía",
+            categoria="Cortes",
+            tipo="servicio",
+            estado="pagado",
+            created_at="2026-12-14T01:00:00+00:00",
+        )
+    )
+    # 07:00 UTC on Dec 14 == 01:00 CDMX (UTC-6) on Dec 14 -> next CDMX day
+    repo.create_cobro(
+        CobroRecord(
+            id="cobro-mx-next",
+            codi_qr_id="qr-mx-2",
+            num_ref="22222",
+            amount=250.0,
+            concept="Tinte siguiente",
+            cliente="Ana",
+            categoria="Servicio capilar",
+            tipo="servicio",
+            estado="pagado",
+            created_at="2026-12-14T07:00:00+00:00",
+        )
+    )
+
+    items = repo.list_today()
+    assert [item.id for item in items] == ["cobro-mx-night"]
+
+
+def test_standard_webhooks_signature_verification_and_endpoint() -> None:
+    raw_key = b"standard_webhooks_test_secret_32"
+    secret = "whsec_" + base64.b64encode(raw_key).decode("ascii")
+    settings = _test_settings(webhook_secret=secret)
+    app = create_app(
+        settings=settings,
+        repo=CobroRepository(settings, force_memory=True),
+        pey_client=PeyClient(settings, transport=_mock_pey_transport()),
+    )
+    client = TestClient(app)
+
+    created = client.post("/api/cobros/texto", json={"text": "Cobra $1.00 a Ana por prueba"}).json()
+    raw_body = json.dumps(
+        {
+            "type": "codi.qr.payment_received",
+            "codiQrId": created["codi_qr_id"],
+            "transactionId": "01TXNSTDWH",
+            "datePaid": 1790724818,
+        }
+    ).encode("utf-8")
+
+    webhook_id = "msg_2testStdWh001"
+    webhook_ts = "1790724820"
+    signed_payload = f"{webhook_id}.{webhook_ts}.".encode("utf-8") + raw_body
+    sig_b64 = base64.b64encode(
+        hmac.new(raw_key, signed_payload, hashlib.sha256).digest()
+    ).decode("ascii")
+
+    assert verify_webhook_signature(
+        raw_body,
+        f"v1,{sig_b64}",
+        secret,
+        webhook_id=webhook_id,
+        webhook_timestamp=webhook_ts,
+    )
+
+    bad = client.post(
+        "/webhooks/pey",
+        content=raw_body,
+        headers={
+            "webhook-id": webhook_id,
+            "webhook-timestamp": webhook_ts,
+            "webhook-signature": "v1,aW52YWxpZHNpZw==",
+            "Content-Type": "application/json",
+        },
+    )
+    assert bad.status_code == 401
+
+    ok = client.post(
+        "/webhooks/pey",
+        content=raw_body,
+        headers={
+            "webhook-id": webhook_id,
+            "webhook-timestamp": webhook_ts,
+            "webhook-signature": f"v1,{sig_b64}",
+            "Content-Type": "application/json",
+        },
+    )
+    assert ok.status_code == 200
+    assert ok.json()["newly_paid"] is True
+    assert ok.json()["estado"] == "pagado"
+
+
+def test_cancel_cita_removes_from_indicators_and_cancels_pending_adelanto() -> None:
+    settings = _test_settings()
+    app = create_app(
+        settings=settings,
+        repo=CobroRepository(settings, force_memory=True),
+        pey_client=PeyClient(settings, transport=_mock_pey_transport()),
+    )
+    client = TestClient(app)
+
+    created = client.post(
+        "/api/orquestar",
+        json={"text": "Agenda cita a Laura el sábado a las 11 por maquillaje con $100 de adelanto"},
+    )
+    assert created.status_code == 200
+    data = created.json()
+    cita_id = data["cita"]["id"]
+    cobro_id = data["cobro"]["id"]
+
+    resumen_before = client.get("/api/resumen-dia").json()
+    assert resumen_before["conteo_citas"] == 1
+    assert resumen_before["conteo_pendientes"] == 1
+    assert resumen_before["conteo_adelantos"] == 1
+    assert resumen_before["total_pendiente"] == 100.0
+
+    cancelled = client.post(f"/api/citas/{cita_id}/estado", json={"estado": "cancelada"})
+    assert cancelled.status_code == 200
+    assert cancelled.json()["estado"] == "cancelada"
+
+    resumen_after = client.get("/api/resumen-dia").json()
+    assert resumen_after["conteo_citas"] == 0
+    assert resumen_after["conteo_pendientes"] == 0
+    assert resumen_after["conteo_adelantos"] == 0
+    assert resumen_after["total_pendiente"] == 0.0
+
+    cobro_after = client.get(f"/api/cobros/{cobro_id}").json()
+    assert cobro_after["estado"] == "cancelado"

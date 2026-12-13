@@ -31,7 +31,7 @@ def create_app(
     resolved_settings = settings or get_settings()
     app = FastAPI(
         title="CobraVoz",
-        description="Harness de cobro presencial por voz con Gemini Live y CoDi vía Pey",
+        description="Orquestador presencial por voz para cobros por QR y citas con Gemini Live",
         version="0.2.0",
     )
 

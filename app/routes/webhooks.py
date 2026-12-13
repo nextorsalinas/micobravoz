@@ -31,9 +31,22 @@ async def _handle_pey_webhook(request: Request) -> dict[str, object]:
 
     raw_body = await request.body()
     sig_header = request.headers.get("webhook-signature")
+    webhook_id = request.headers.get("webhook-id")
+    webhook_timestamp = request.headers.get("webhook-timestamp")
     if not settings.pey_webhook_secret:
         logger.warning("PEY_WEBHOOK_SECRET not configured; skipping signature verification.")
-    elif not verify_webhook_signature(raw_body, sig_header, settings.pey_webhook_secret):
+    elif not verify_webhook_signature(
+        raw_body,
+        sig_header,
+        settings.pey_webhook_secret,
+        webhook_id=webhook_id,
+        webhook_timestamp=webhook_timestamp,
+    ):
+        logger.warning(
+            "Invalid Pey webhook signature: webhook_id=%s webhook_timestamp=%s",
+            webhook_id,
+            webhook_timestamp,
+        )
         raise HTTPException(status_code=401, detail="Firma webhook-signature inválida")
 
     try:
@@ -90,12 +103,12 @@ async def _handle_pey_webhook(request: Request) -> dict[str, object]:
         await hub.broadcast_ui("resumen_updated", resumen.model_dump())
         if confirmed_cita is not None:
             await hub.announce_to_voice(
-                f"Pago CoDi recibido de {record.cliente} por ${record.amount:,.2f} pesos. "
+                f"Pago QR recibido de {record.cliente} por ${record.amount:,.2f} pesos. "
                 f"La cita de {confirmed_cita.servicio} para {confirmed_cita.fecha_hora} quedó confirmada."
             )
         else:
             await hub.announce_to_voice(
-                f"Pago CoDi recibido de {record.cliente} por ${record.amount:,.2f} pesos "
+                f"Pago QR recibido de {record.cliente} por ${record.amount:,.2f} pesos "
                 f"por {record.concept} (categoría {record.categoria})."
             )
 

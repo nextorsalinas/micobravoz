@@ -31,36 +31,23 @@ class Settings:
     gemini_api_key: str
     gemini_live_model: str
     gemini_text_model: str
-    gcp_project_id: str
-    firestore_collection: str
-    firestore_citas_collection: str = "citas"
-    gemini_use_vertexai: bool = False
-    gcp_location: str = "us-central1"
+    aws_region: str = "us-east-2"
+    dynamodb_cobros_table: str = ""
+    dynamodb_citas_table: str = ""
     max_charge_amount: float = 2000.0
     rate_limit_per_minute: int = 15
     dedup_window_seconds: int = 30
 
     @property
     def gemini_configured(self) -> bool:
-        """Return True when Gemini API key or Vertex AI ADC config is available."""
-        return bool(self.gemini_api_key) or (self.gemini_use_vertexai and bool(self.gcp_project_id))
+        """Return True when Gemini API key is available."""
+        return bool(self.gemini_api_key)
 
 
 def build_genai_client(settings: Settings):
-    """Create a Google GenAI client using Vertex AI ADC or an API key."""
+    """Create a Google GenAI client using an API key."""
     from google import genai
-    from google.genai import types
 
-    if settings.gemini_use_vertexai and settings.gcp_project_id:
-        return genai.Client(
-            vertexai=True,
-            project=settings.gcp_project_id,
-            location=settings.gcp_location,
-            # Strip trailing slash so google-genai does not build //ws/... (HTTP 404).
-            http_options=types.HttpOptions(
-                base_url=f"https://{settings.gcp_location}-aiplatform.googleapis.com",
-            ),
-        )
     return genai.Client(api_key=settings.gemini_api_key)
 
 
@@ -76,11 +63,9 @@ def get_settings() -> Settings:
             "gemini-2.5-flash-native-audio-preview-12-2025",
         ).strip(),
         gemini_text_model=os.getenv("GEMINI_TEXT_MODEL", "gemini-2.5-flash").strip(),
-        gcp_project_id=os.getenv("GCP_PROJECT_ID", "").strip(),
-        firestore_collection=os.getenv("FIRESTORE_COLLECTION", "cobros").strip() or "cobros",
-        firestore_citas_collection=os.getenv("FIRESTORE_CITAS_COLLECTION", "citas").strip() or "citas",
-        gemini_use_vertexai=os.getenv("GOOGLE_GENAI_USE_VERTEXAI", "").strip().lower() in {"1", "true", "yes"},
-        gcp_location=os.getenv("GCP_LOCATION", "us-central1").strip() or "us-central1",
+        aws_region=os.getenv("AWS_REGION", "us-east-2").strip() or "us-east-2",
+        dynamodb_cobros_table=os.getenv("DYNAMODB_COBROS_TABLE", "").strip(),
+        dynamodb_citas_table=os.getenv("DYNAMODB_CITAS_TABLE", "").strip(),
         max_charge_amount=float(os.getenv("MAX_CHARGE_AMOUNT", "2000").strip() or "2000"),
         rate_limit_per_minute=int(os.getenv("RATE_LIMIT_PER_MINUTE", "15").strip() or "15"),
         dedup_window_seconds=int(os.getenv("DEDUP_WINDOW_SECONDS", "30").strip() or "30"),

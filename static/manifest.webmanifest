@@ -2,7 +2,7 @@
   "id": "/",
   "name": "CobraVoz — Alexandra Pink",
   "short_name": "CobraVoz",
-  "description": "Cobros presenciales por voz con CoDi para mostrador",
+  "description": "Cobros presenciales por voz con QR bancario para mostrador",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

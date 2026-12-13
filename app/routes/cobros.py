@@ -9,6 +9,7 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from app.config import CATEGORIES
 from app.models import CobroCreate, CobroRecord, CobroTextRequest, ParsedCobro, ResumenDia
 from app.services.cobro_ops import execute_create_cobro
+from app.services.gemini_live import SYSTEM_INSTRUCTION, _build_live_tools
 from app.services.guardrails import (
     GuardrailViolation,
     get_client_ip,
@@ -18,6 +19,35 @@ from app.services.parser import parse_charge_instruction
 from app.services.pey import PeyAPIError
 
 router = APIRouter(prefix="/api", tags=["cobros"])
+
+
+@router.post("/voice/token")
+async def create_voice_token(request: Request) -> dict[str, object]:
+    """Mint a short-lived ephemeral Gemini Live token for direct browser WebSocket."""
+    settings = request.app.state.settings
+    if not settings.gemini_api_key:
+        raise HTTPException(status_code=503, detail="GEMINI_API_KEY no configurada")
+
+    from google import genai
+
+    try:
+        client = genai.Client(
+            api_key=settings.gemini_api_key,
+            http_options={"api_version": "v1alpha"},
+        )
+        token = client.auth_tokens.create(config={"uses": 1})
+    except Exception as exc:
+        raise HTTPException(
+            status_code=502,
+            detail=f"No se pudo crear token de voz: {exc}",
+        ) from exc
+
+    return {
+        "token": token.name,
+        "model": f"models/{settings.gemini_live_model}",
+        "system_instruction": SYSTEM_INSTRUCTION,
+        "tools": _build_live_tools(),
+    }
 
 
 def _raise_guardrail(exc: GuardrailViolation) -> None:
@@ -132,6 +162,15 @@ async def list_cobros(
 ) -> list[CobroRecord]:
     """List today's charges with optional category or status filter."""
     return request.app.state.repo.list_today(categoria=categoria, estado=estado)
+
+
+@router.get("/cobros/{cobro_id}", response_model=CobroRecord)
+async def get_cobro(cobro_id: str, request: Request) -> CobroRecord:
+    """Return a single charge by ID."""
+    record = request.app.state.repo.get_cobro(cobro_id)
+    if record is None:
+        raise HTTPException(status_code=404, detail="Cobro no encontrado")
+    return record
 
 
 @router.get("/resumen-dia", response_model=ResumenDia)

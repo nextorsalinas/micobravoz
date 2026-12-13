@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import binascii
 import hashlib
 import hmac
 import io
@@ -106,7 +107,7 @@ class PeyClient:
             raise PeyAPIError(
                 status_code=500,
                 error_type="MISSING_API_KEY",
-                message="Falta configurar PEY_API_KEY en el archivo .env",
+                message="Falta configurar la clave de la pasarela de pago en el entorno",
             )
 
         normalized_exp = normalize_expiration(expiration)
@@ -141,8 +142,8 @@ class PeyClient:
             err = body.get("error", {}) if isinstance(body, dict) else {}
             raise PeyAPIError(
                 status_code=response.status_code,
-                error_type=str(err.get("type") or "PEY_API_ERROR"),
-                message=str(err.get("message") or response.text or "Error en API de Pey"),
+                error_type=str(err.get("type") or "PAYMENT_GATEWAY_ERROR"),
+                message=str(err.get("message") or response.text or "Error al generar el QR de pago"),
                 request_id=err.get("requestId"),
             )
 
@@ -171,17 +172,44 @@ class PeyClient:
         )
 
 
+def _decode_webhook_secret(secret: str) -> bytes:
+    """Decode Standard Webhooks `whsec_` base64 secret or return raw UTF-8 bytes."""
+    if secret.startswith("whsec_"):
+        raw_b64 = secret[6:]
+        try:
+            return base64.b64decode(raw_b64, validate=True)
+        except (ValueError, binascii.Error):
+            pass
+    return secret.encode("utf-8")
+
+
+def _extract_standard_v1_signatures(signature_header: str) -> list[str]:
+    """Extract base64 `v1` signatures from Standard Webhooks header (`v1,<sig>`)."""
+    sigs: list[str] = []
+    for entry in signature_header.strip().split():
+        if "," in entry:
+            ver, sig = entry.split(",", 1)
+            if ver == "v1" and sig:
+                sigs.append(sig)
+        elif "=" in entry:
+            ver, sig = entry.split("=", 1)
+            if ver == "v1" and sig:
+                sigs.append(sig)
+    return sigs
+
+
 def verify_webhook_signature(
     raw_body: bytes,
     signature_header: Optional[str],
     secret: str,
+    webhook_id: Optional[str] = None,
+    webhook_timestamp: Optional[str] = None,
 ) -> bool:
-    """Verify Pey's webhook-signature header using HMAC-SHA256.
+    """Verify Pey's webhook-signature header using Standard Webhooks or legacy HMAC-SHA256.
 
-    Supports formats such as:
-    - "v1,<hex>"
-    - "v1=<hex>"
-    - "t=<timestamp>,v1=<hex>"
+    Supports:
+    - Standard Webhooks (`whsec_...` base64 key, `webhook-id` + `webhook-timestamp` + body, `v1,<b64>`)
+    - Legacy formats: `v1,<hex>`, `v1=<hex>`, `t=<timestamp>,v1=<hex>`
     """
     if not secret:
         return True
@@ -189,6 +217,28 @@ def verify_webhook_signature(
         return False
 
     header = signature_header.strip()
+
+    # 1) Standard Webhooks path (Pey whsec_... secrets)
+    key_bytes = _decode_webhook_secret(secret)
+    v1_b64_candidates = _extract_standard_v1_signatures(header)
+    if v1_b64_candidates:
+        if webhook_id and webhook_timestamp:
+            signed_payload = f"{webhook_id}.{webhook_timestamp}.".encode("utf-8") + raw_body
+            expected_b64 = base64.b64encode(
+                hmac.new(key_bytes, signed_payload, hashlib.sha256).digest()
+            ).decode("ascii")
+            for sig in v1_b64_candidates:
+                if hmac.compare_digest(sig, expected_b64):
+                    return True
+
+        raw_b64 = base64.b64encode(
+            hmac.new(key_bytes, raw_body, hashlib.sha256).digest()
+        ).decode("ascii")
+        for sig in v1_b64_candidates:
+            if hmac.compare_digest(sig, raw_b64):
+                return True
+
+    # 2) Legacy hex HMAC-SHA256 path
     timestamp: Optional[str] = None
     candidates: list[str] = []
 

@@ -11,12 +11,28 @@
     selectedCategory: null,
     citaFilter: "todas",
     pendientesTab: "por_cobrar",
-    privacyHidden: false,
     countdownTimer: null,
     eventsWs: null,
   };
 
   const els = {
+    loginGate: document.getElementById("login-gate"),
+    salonPulse: document.getElementById("salon-pulse"),
+    loginMenuBtn: document.getElementById("login-menu-btn"),
+    loginDrawer: document.getElementById("login-drawer"),
+    loginDrawerBackdrop: document.getElementById("login-drawer-backdrop"),
+    loginDrawerClose: document.getElementById("login-drawer-close"),
+    loginForm: document.getElementById("login-form"),
+    loginEmail: document.getElementById("login-email"),
+    loginPassword: document.getElementById("login-password"),
+    loginTogglePw: document.getElementById("login-toggle-pw"),
+    loginEyeOpen: document.getElementById("login-eye-open"),
+    loginEyeClosed: document.getElementById("login-eye-closed"),
+    loginRemember: document.getElementById("login-remember"),
+    loginFeedback: document.getElementById("login-feedback"),
+    demoAccessBtn: document.getElementById("demo-access-btn"),
+    loginForgotBtn: document.getElementById("login-forgot-btn"),
+    loginRegisterBtn: document.getElementById("login-register-btn"),
     splash: document.getElementById("splash"),
     sidebar: document.getElementById("sidebar"),
     sidebarToggle: document.getElementById("sidebar-toggle"),
@@ -36,11 +52,14 @@
     stateActive: document.getElementById("state-active"),
     statePaid: document.getElementById("state-paid"),
     stateCitaOk: document.getElementById("state-cita-ok"),
-    micBtn: document.getElementById("mic-btn"),
-    voiceStatus: document.getElementById("voice-status"),
-    transcriptBox: document.getElementById("transcript-box"),
-    transcriptUser: document.getElementById("transcript-user"),
-    transcriptAi: document.getElementById("transcript-ai"),
+    voiceOrb: document.getElementById("voice-orb"),
+    orbMicIcon: document.getElementById("orb-mic-icon"),
+    orbWaves: document.getElementById("orb-waves"),
+    voicePillBtn: document.getElementById("voice-pill-btn"),
+    voicePillMicIcon: document.getElementById("voice-pill-mic-icon"),
+    voicePillPauseIcon: document.getElementById("voice-pill-pause-icon"),
+    voicePillPlayIcon: document.getElementById("voice-pill-play-icon"),
+    voicePillText: document.getElementById("voice-pill-text"),
     textForm: document.getElementById("text-charge-form"),
     chargeInput: document.getElementById("charge-input"),
     textSubmitBtn: document.getElementById("text-submit-btn"),
@@ -77,31 +96,14 @@
     viewMovementsList: document.getElementById("view-movements-list"),
     viewCitasList: document.getElementById("view-citas-list"),
     viewPendientesList: document.getElementById("view-pendientes-list"),
-    realtimeDock: document.getElementById("realtime-dock"),
-    dockToggle: document.getElementById("dock-toggle"),
-    dockTotal: document.getElementById("dock-total"),
-    dockCount: document.getElementById("dock-count"),
-    privacyBtn: document.getElementById("privacy-btn"),
-    eyeOpenIcon: document.getElementById("eye-open-icon"),
-    eyeClosedIcon: document.getElementById("eye-closed-icon"),
-    sheetBackdrop: document.getElementById("sheet-backdrop"),
-    bottomSheet: document.getElementById("bottom-sheet"),
-    sheetClose: document.getElementById("sheet-close"),
-    sheetDate: document.getElementById("sheet-date"),
-    sheetKpiPagado: document.getElementById("sheet-kpi-pagado"),
-    sheetKpiPendiente: document.getElementById("sheet-kpi-pendiente"),
-    sheetKpiAdelantos: document.getElementById("sheet-kpi-adelantos"),
-    sheetCategoryBars: document.getElementById("sheet-category-bars"),
-    clearFilterBtn: document.getElementById("clear-filter-btn"),
-    sheetMovementsList: document.getElementById("sheet-movements-list"),
   };
 
   function formatMoney(value) {
-    return new Intl.NumberFormat("es-MX", {
-      style: "currency",
-      currency: "MXN",
+    const formatted = new Intl.NumberFormat("es-MX", {
       minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
     }).format(Number(value || 0));
+    return `$${formatted}`;
   }
 
   function showError(title, message) {
@@ -159,8 +161,17 @@
     }, 1000);
   }
 
+  function pauseConversationForQr() {
+    if (window.CobraVoiceClient.isActive() && !window.CobraVoiceClient.isPaused()) {
+      window.CobraVoiceClient.setPaused(true);
+      syncVoiceUi(true, true);
+      clearLiveCaptionIfActive();
+    }
+  }
+
   function renderActiveCobro(cobro) {
     state.currentCobro = cobro;
+    pauseConversationForQr();
     hideError();
     switchView("cobravoz");
     els.activeCategory.textContent = cobro.categoria;
@@ -198,8 +209,6 @@
     els.paidRef.textContent = cobro.num_ref;
     els.paidTxn.textContent = cobro.transaction_id || "Confirmado";
     showHarnessState("paid");
-    els.realtimeDock.classList.add("bump");
-    setTimeout(() => els.realtimeDock.classList.remove("bump"), 350);
   }
 
   function renderCitaScheduled(cita) {
@@ -234,13 +243,27 @@
     });
   }
 
+  function createEmptyStateItem(message, ctaText) {
+    const empty = document.createElement("li");
+    empty.className = "empty-state-card";
+    empty.innerHTML = `<span class="movement-sub">${message}</span>`;
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "empty-cta-btn";
+    btn.textContent = ctaText;
+    btn.addEventListener("click", () => {
+      switchView("cobravoz");
+      showHarnessState("ready");
+      if (els.chargeInput) els.chargeInput.focus();
+    });
+    empty.appendChild(btn);
+    return empty;
+  }
+
   function renderMovementsInto(container, items, emptyText) {
     container.innerHTML = "";
     if (items.length === 0) {
-      const empty = document.createElement("li");
-      empty.className = "movement-item";
-      empty.innerHTML = `<span class="movement-sub">${emptyText}</span>`;
-      container.appendChild(empty);
+      container.appendChild(createEmptyStateItem(emptyText, "Ir a CobraVoz →"));
       return;
     }
 
@@ -264,7 +287,6 @@
       `;
       if (isPending) {
         li.addEventListener("click", () => {
-          openSheet(false);
           renderActiveCobro(m);
         });
       }
@@ -273,18 +295,8 @@
   }
 
   function citaStatusBadge(cita) {
-    if (cita.estado === "confirmada") {
-      return {
-        cls: "status-pagado",
-        label: cita.adelanto_monto ? `Confirmada · Adelanto ${formatMoney(cita.adelanto_monto)}` : "Confirmada",
-      };
-    }
-    if (cita.estado === "pendiente_adelanto") {
-      return {
-        cls: "status-pendiente",
-        label: cita.adelanto_monto ? `Esperando adelanto ${formatMoney(cita.adelanto_monto)}` : "Esperando adelanto",
-      };
-    }
+    if (cita.estado === "confirmada") return { cls: "status-pagado", label: "Confirmada" };
+    if (cita.estado === "pendiente_adelanto") return { cls: "status-pendiente", label: "Reservada" };
     if (cita.estado === "agendada") return { cls: "status-pagado", label: "Agendada" };
     if (cita.estado === "completada") return { cls: "status-cancelado", label: "Completada" };
     return { cls: "status-cancelado", label: "Cancelada" };
@@ -306,26 +318,27 @@
 
     const items =
       state.citaFilter === "todas"
-        ? state.citas
-        : state.citas.filter((c) => c.estado === state.citaFilter);
+        ? state.citas.filter((c) => c.estado !== "cancelada")
+        : state.citaFilter === "agendada"
+          ? state.citas.filter((c) => c.estado === "agendada" || c.estado === "pendiente_adelanto")
+          : state.citas.filter((c) => c.estado === state.citaFilter);
 
     if (items.length === 0) {
-      const empty = document.createElement("li");
-      empty.className = "movement-item";
-      empty.innerHTML = `<span class="movement-sub">Sin citas registradas todavía.</span>`;
-      container.appendChild(empty);
+      container.appendChild(
+        createEmptyStateItem("Sin citas ni reservas registradas todavía.", "Agendar en CobraVoz →")
+      );
       return;
     }
 
     items.forEach((cita) => {
       const li = document.createElement("li");
-      li.className = "movement-item";
+      li.className = `movement-item cita-card cita-state-${cita.estado}`;
       const badge = citaStatusBadge(cita);
 
       const left = document.createElement("div");
       left.innerHTML = `
         <div class="movement-title">${cita.servicio} · ${cita.cliente}</div>
-        <div class="movement-sub">${cita.fecha_hora} · ${cita.categoria}</div>
+        <div class="movement-sub"><span class="cita-time">${cita.fecha_hora}</span> · ${cita.categoria}</div>
       `;
 
       const right = document.createElement("div");
@@ -335,31 +348,15 @@
       const actions = document.createElement("div");
       actions.className = "cita-actions";
 
-      if (cita.estado === "pendiente_adelanto" && cita.cobro_id) {
-        const linkedCobro = state.movimientos.find((m) => m.id === cita.cobro_id && m.estado === "pendiente");
-        if (linkedCobro) {
-          const qrBtn = document.createElement("button");
-          qrBtn.type = "button";
-          qrBtn.className = "mini-btn mini-btn-brand";
-          qrBtn.textContent = "Ver QR";
-          qrBtn.addEventListener("click", () => renderActiveCobro(linkedCobro));
-          actions.appendChild(qrBtn);
-        }
-      }
-
       if (cita.estado !== "completada" && cita.estado !== "cancelada") {
-        const chargeBtn = document.createElement("button");
-        chargeBtn.type = "button";
-        chargeBtn.className = "mini-btn";
-        chargeBtn.textContent = "Cobrar";
-        chargeBtn.addEventListener("click", () => {
-          switchView("cobravoz");
-          showHarnessState("ready");
-          els.chargeInput.value = `Cobra a ${cita.cliente} por ${cita.servicio} `;
-          updateSendButtonState();
-          els.chargeInput.focus();
-        });
-        actions.appendChild(chargeBtn);
+        if (cita.estado !== "confirmada") {
+          const confirmBtn = document.createElement("button");
+          confirmBtn.type = "button";
+          confirmBtn.className = "mini-btn mini-btn-brand";
+          confirmBtn.textContent = "Confirmar";
+          confirmBtn.addEventListener("click", () => updateCitaEstado(cita.id, "confirmada"));
+          actions.appendChild(confirmBtn);
+        }
 
         const doneBtn = document.createElement("button");
         doneBtn.type = "button";
@@ -399,22 +396,13 @@
     const r = state.resumen;
     if (!r) return;
 
-    els.dockTotal.textContent = state.privacyHidden ? "••••••" : formatMoney(r.total_pagado);
-    els.dockCount.textContent = `${r.conteo_pagados} pagados · ${r.conteo_pendientes} pend.`;
-
     els.ingresosDate.textContent = r.fecha;
-    els.sheetDate.textContent = r.fecha;
     els.kpiPagado.textContent = formatMoney(r.total_pagado);
     els.kpiPendiente.textContent = formatMoney(r.total_pendiente);
     els.kpiAdelantos.textContent = String(r.conteo_adelantos);
-    els.sheetKpiPagado.textContent = formatMoney(r.total_pagado);
-    els.sheetKpiPendiente.textContent = formatMoney(r.total_pendiente);
-    els.sheetKpiAdelantos.textContent = String(r.conteo_adelantos);
 
     updateNavBadges(r);
     renderCategoryBarsInto(els.viewCategoryBars, r.por_categoria);
-    renderCategoryBarsInto(els.sheetCategoryBars, r.por_categoria);
-    els.clearFilterBtn.classList.toggle("hidden", !state.selectedCategory);
 
     document.querySelectorAll("#conceptos-filters .filter-pill").forEach((pill) => {
       const cat = pill.getAttribute("data-cat") || null;
@@ -426,11 +414,6 @@
       : state.movimientos;
 
     renderMovementsInto(
-      els.sheetMovementsList,
-      filteredConceptos,
-      `Sin movimientos hoy${state.selectedCategory ? ` en ${state.selectedCategory}` : ""}.`
-    );
-    renderMovementsInto(
       els.viewMovementsList,
       filteredConceptos,
       `Sin movimientos hoy${state.selectedCategory ? ` en ${state.selectedCategory}` : ""}.`
@@ -438,13 +421,26 @@
 
     const pendientesItems =
       state.pendientesTab === "adelantos"
-        ? state.movimientos.filter((m) => m.tipo === "adelanto")
+        ? state.movimientos.filter((m) => m.tipo === "adelanto" && m.estado !== "cancelado")
         : state.movimientos.filter((m) => m.estado === "pendiente");
     const pendEmpty =
       state.pendientesTab === "adelantos"
         ? "Sin adelantos registrados hoy."
         : "No hay cobros pendientes.";
     renderMovementsInto(els.viewPendientesList, pendientesItems, pendEmpty);
+
+    if (els.salonPulse) {
+      const activeCitas = state.citas.filter(
+        (c) => c.estado !== "completada" && c.estado !== "cancelada"
+      ).length;
+      const agendaText =
+        activeCitas === 0
+          ? "Agenda libre"
+          : activeCitas === 1
+            ? "1 cita activa"
+            : `${activeCitas} citas activas`;
+      els.salonPulse.textContent = `Alexandra Pink · ${agendaText} · Cobro QR listo`;
+    }
 
     renderCitasList();
   }
@@ -461,8 +457,49 @@
     renderAllPanels();
   }
 
+  let liveRole = null;
+  let liveBuffer = "";
+
   function updateSendButtonState() {
-    els.textSubmitBtn.disabled = els.chargeInput.value.trim().length === 0;
+    const isCaption = els.textForm && els.textForm.classList.contains("is-live-caption");
+    els.textSubmitBtn.disabled = isCaption || els.chargeInput.value.trim().length === 0;
+  }
+
+  function setInputCaption(text, isAiOrStatus) {
+    if (!els.chargeInput || !els.textForm) return;
+    els.chargeInput.value = text;
+    els.textForm.classList.toggle("is-live-caption", Boolean(isAiOrStatus));
+    els.chargeInput.scrollLeft = els.chargeInput.scrollWidth;
+    updateSendButtonState();
+  }
+
+  function clearLiveCaptionIfActive() {
+    if (!els.chargeInput || !els.textForm) return;
+    if (els.textForm.classList.contains("is-live-caption") || liveRole === "ai" || liveRole === "status") {
+      els.chargeInput.value = "";
+      els.textForm.classList.remove("is-live-caption");
+      liveRole = null;
+      liveBuffer = "";
+      updateSendButtonState();
+    }
+  }
+
+  function appendLiveTranscript(role, chunk) {
+    const raw = chunk || "";
+    if (!raw.trim()) return;
+    if (liveRole !== role) {
+      liveRole = role;
+      liveBuffer = raw.trimStart();
+    } else {
+      const trimmedStart = raw.trimStart();
+      if (trimmedStart.startsWith(liveBuffer)) {
+        liveBuffer = trimmedStart;
+      } else if (!liveBuffer.endsWith(raw)) {
+        liveBuffer += raw;
+      }
+    }
+    const display = liveRole === "ai" ? `CobraVoz: ${liveBuffer.trim()}` : liveBuffer.trim();
+    setInputCaption(display, role === "ai");
   }
 
   async function submitOrchestratorText(text) {
@@ -481,7 +518,7 @@
           typeof detail === "object"
             ? `${detail.error_type}: ${detail.message}`
             : String(detail || "Error al procesar la solicitud");
-        showError("Error en API de Pey / CobraVoz", msg);
+        showError("Error en CobraVoz", msg);
         return;
       }
 
@@ -499,16 +536,45 @@
     }
   }
 
-  function openSheet(open) {
-    els.bottomSheet.classList.toggle("hidden", !open);
-    els.sheetBackdrop.classList.toggle("hidden", !open);
-    els.dockToggle.setAttribute("aria-expanded", String(open));
+  let eventsPollTimer = null;
+  let eventsWsFailures = 0;
+
+  function startEventsPolling() {
+    if (eventsPollTimer) return;
+    eventsPollTimer = setInterval(async () => {
+      try {
+        await refreshData();
+        if (state.currentCobro && state.currentCobro.estado === "pendiente") {
+          const res = await fetch(`/api/cobros/${encodeURIComponent(state.currentCobro.id)}`);
+          if (res.ok) {
+            const latest = await res.json();
+            if (latest.estado === "pagado") {
+              renderPaidCobro(latest);
+              await refreshData();
+              if (window.CobraVoiceClient && typeof window.CobraVoiceClient.announce === "function") {
+                window.CobraVoiceClient.announce(
+                  `Pago QR recibido de ${latest.cliente} por $${Number(latest.amount).toFixed(2)} pesos por ${latest.concept}.`
+                );
+              }
+            }
+          }
+        }
+      } catch (_) {}
+    }, 3000);
   }
 
   function connectEventsWs() {
     const proto = location.protocol === "https:" ? "wss:" : "ws:";
     const ws = new WebSocket(`${proto}//${location.host}/ws/events`);
     state.eventsWs = ws;
+
+    ws.onopen = () => {
+      eventsWsFailures = 0;
+      if (eventsPollTimer) {
+        clearInterval(eventsPollTimer);
+        eventsPollTimer = null;
+      }
+    };
 
     ws.onmessage = async (event) => {
       try {
@@ -532,15 +598,30 @@
         } else if (msg.type === "cobro_updated" || msg.type === "cita_updated") {
           await refreshData();
         } else if (msg.type === "pey_error") {
-          showError(msg.payload.error_type || "Error Pey", msg.payload.message);
+          showError(msg.payload.error_type || "Error en cobro", msg.payload.message);
         }
       } catch (_) {}
     };
 
     ws.onclose = () => {
-      setTimeout(connectEventsWs, 2500);
+      eventsWsFailures += 1;
+      startEventsPolling();
+      if (eventsWsFailures < 3) {
+        setTimeout(connectEventsWs, 2500);
+      }
     };
   }
+
+  window.addEventListener("cobravoz:tool_result", async (event) => {
+    const detail = event && event.detail ? event.detail : {};
+    if (detail.type === "cobro_created" && detail.payload) {
+      renderActiveCobro(detail.payload);
+      await refreshData();
+    } else if (detail.type === "cita_created" && detail.payload) {
+      renderCitaScheduled(detail.payload);
+      await refreshData();
+    }
+  });
 
   // Navigation & Filters
   els.sidebarToggle.addEventListener("click", () => {
@@ -548,11 +629,20 @@
   });
 
   [els.sidebarBrand, els.goHomeBtn].forEach((btn) => {
-    btn.addEventListener("click", () => switchView("cobravoz"));
+    btn.addEventListener("click", () => {
+      switchView("cobravoz");
+      showHarnessState("ready");
+    });
   });
 
   document.querySelectorAll("[data-view]").forEach((btn) => {
-    btn.addEventListener("click", () => switchView(btn.getAttribute("data-view")));
+    btn.addEventListener("click", () => {
+      const view = btn.getAttribute("data-view");
+      switchView(view);
+      if (view === "cobravoz") {
+        showHarnessState("ready");
+      }
+    });
   });
 
   document.querySelectorAll("#conceptos-filters .filter-pill").forEach((pill) => {
@@ -583,11 +673,22 @@
   });
 
   // Orchestrator & Harness States
-  els.chargeInput.addEventListener("input", updateSendButtonState);
+  els.chargeInput.addEventListener("focus", () => {
+    if (liveRole === "ai" || liveRole === "status" || els.textForm.classList.contains("is-live-caption")) {
+      clearLiveCaptionIfActive();
+    }
+  });
+  els.chargeInput.addEventListener("input", () => {
+    els.textForm.classList.remove("is-live-caption");
+    liveRole = null;
+    liveBuffer = "";
+    updateSendButtonState();
+  });
   els.errorClose.addEventListener("click", hideError);
 
   els.textForm.addEventListener("submit", (e) => {
     e.preventDefault();
+    if (els.textForm.classList.contains("is-live-caption")) return;
     const text = els.chargeInput.value.trim();
     if (text) submitOrchestratorText(text);
   });
@@ -611,61 +712,104 @@
     switchView("citas");
   });
 
-  // Bottom Dock & Sheet
-  els.dockToggle.addEventListener("click", () => {
-    const isOpen = !els.bottomSheet.classList.contains("hidden");
-    openSheet(!isOpen);
-  });
-  els.sheetClose.addEventListener("click", () => openSheet(false));
-  els.sheetBackdrop.addEventListener("click", () => openSheet(false));
+  function syncVoiceUi(sessionActive, paused) {
+    const conversing = sessionActive && !paused;
 
-  els.clearFilterBtn.addEventListener("click", () => {
-    state.selectedCategory = null;
-    renderAllPanels();
-  });
-
-  els.privacyBtn.addEventListener("click", () => {
-    state.privacyHidden = !state.privacyHidden;
-    els.eyeOpenIcon.classList.toggle("hidden", state.privacyHidden);
-    els.eyeClosedIcon.classList.toggle("hidden", !state.privacyHidden);
-    renderAllPanels();
-  });
-
-  // CobraVoz Live Mic
-  els.micBtn.addEventListener("click", async () => {
-    if (window.CobraVoiceClient.isActive()) {
-      await window.CobraVoiceClient.stop();
-      els.micBtn.classList.remove("listening");
-      els.voiceStatus.classList.add("hidden");
-      return;
+    if (els.voiceOrb) {
+      els.voiceOrb.classList.remove("connecting");
+      els.voiceOrb.classList.toggle("conversing", conversing);
+      els.voiceOrb.classList.toggle("paused", sessionActive && paused);
+      if (!conversing) {
+        els.voiceOrb.style.setProperty("--wave-amp", "0");
+      }
     }
+    if (els.orbMicIcon && els.orbWaves) {
+      els.orbMicIcon.classList.toggle("hidden", conversing);
+      els.orbWaves.classList.toggle("hidden", !conversing);
+    }
+    if (els.voicePillBtn) {
+      els.voicePillBtn.classList.toggle("is-cta", !conversing);
+      els.voicePillBtn.classList.toggle("is-active", conversing);
+    }
+    if (els.voicePillMicIcon && els.voicePillPauseIcon && els.voicePillPlayIcon) {
+      els.voicePillMicIcon.classList.toggle("hidden", sessionActive);
+      els.voicePillPauseIcon.classList.toggle("hidden", !conversing);
+      els.voicePillPlayIcon.classList.toggle("hidden", !(sessionActive && paused));
+    }
+    if (els.voicePillText) {
+      if (!sessionActive) {
+        els.voicePillText.textContent = "Iniciar conversación";
+      } else if (paused) {
+        els.voicePillText.textContent = "Continuar conversación";
+      } else {
+        els.voicePillText.textContent = "Pausar conversación";
+      }
+    }
+  }
 
-    hideError();
-    els.micBtn.classList.add("listening");
-    els.voiceStatus.textContent = "Conectando con CobraVoz…";
-    els.voiceStatus.classList.remove("hidden");
+  // CobraVoz Live Pill Control (only this button starts/pauses/resumes voice)
+  if (els.voicePillBtn) {
+    els.voicePillBtn.addEventListener("click", async () => {
+      if (window.CobraVoiceClient.isActive()) {
+        const nextPaused = !window.CobraVoiceClient.isPaused();
+        window.CobraVoiceClient.setPaused(nextPaused);
+        syncVoiceUi(true, nextPaused);
+        if (nextPaused) {
+          clearLiveCaptionIfActive();
+        }
+        return;
+      }
 
-    await window.CobraVoiceClient.start({
-      onReady: () => {
-        els.voiceStatus.textContent = "Escuchando… dicta un cobro o cita";
-      },
-      onTranscriptUser: (text) => {
-        els.transcriptBox.classList.remove("hidden");
-        els.transcriptUser.textContent = `Tú: ${text}`;
-      },
-      onTranscriptAi: (text) => {
-        els.transcriptBox.classList.remove("hidden");
-        els.transcriptAi.textContent = `CobraVoz: ${text}`;
-      },
-      onError: (msg) => {
-        showError("Voz (CobraVoz)", msg);
-      },
-      onStopped: () => {
-        els.micBtn.classList.remove("listening");
-        els.voiceStatus.classList.add("hidden");
-      },
+      hideError();
+      els.voicePillBtn.disabled = true;
+      if (els.voiceOrb) {
+        els.voiceOrb.classList.remove("conversing", "paused");
+        els.voiceOrb.classList.add("connecting");
+        els.voiceOrb.style.setProperty("--wave-amp", "0.18");
+      }
+      if (els.orbMicIcon && els.orbWaves) {
+        els.orbMicIcon.classList.add("hidden");
+        els.orbWaves.classList.remove("hidden");
+      }
+      liveRole = "status";
+      liveBuffer = "";
+      setInputCaption("Conectando con CobraVoz…", true);
+
+      await window.CobraVoiceClient.start({
+        onReady: () => {
+          els.voicePillBtn.disabled = false;
+          syncVoiceUi(true, false);
+          if (liveRole === "status") {
+            setInputCaption("CobraVoz listo…", true);
+          }
+        },
+        onAudioLevel: (level) => {
+          if (els.voiceOrb) {
+            els.voiceOrb.style.setProperty("--wave-amp", level.toFixed(3));
+          }
+        },
+        onTranscriptUser: (text) => {
+          appendLiveTranscript("user", text);
+        },
+        onTranscriptAi: (text) => {
+          appendLiveTranscript("ai", text);
+        },
+        onTurnComplete: () => {
+          liveRole = null;
+        },
+        onError: (msg) => {
+          els.voicePillBtn.disabled = false;
+          clearLiveCaptionIfActive();
+          showError("Voz (CobraVoz)", msg);
+        },
+        onStopped: () => {
+          els.voicePillBtn.disabled = false;
+          syncVoiceUi(false, false);
+          clearLiveCaptionIfActive();
+        },
+      });
     });
-  });
+  }
 
   let deferredInstallPrompt = null;
 
@@ -683,7 +827,7 @@
     const isMobile = window.matchMedia("(max-width: 639px)").matches;
     els.chargeInput.placeholder = isMobile
       ? "Cobra o agenda una cita..."
-      : "Cobra o agenda una cita (ej. cita a Laura sábado 11am, adelanto $100)...";
+      : "Cobra o agenda una cita (ej. cita a Laura sábado 11am o cobra $350)...";
   }
 
   function setupPwa() {
@@ -717,19 +861,142 @@
     }
   }
 
+  let appEntered = false;
+
+  function showLoginFeedback(message) {
+    if (!els.loginFeedback) return;
+    els.loginFeedback.textContent = message;
+    els.loginFeedback.classList.remove("hidden");
+  }
+
+  function setLoginDrawerOpen(open) {
+    if (!els.loginDrawer || !els.loginDrawerBackdrop) return;
+    els.loginDrawer.classList.toggle("hidden", !open);
+    els.loginDrawerBackdrop.classList.toggle("hidden", !open);
+    if (els.loginMenuBtn) {
+      els.loginMenuBtn.setAttribute("aria-expanded", String(open));
+    }
+    if (open && els.loginEmail) {
+      setTimeout(() => els.loginEmail.focus(), 40);
+    }
+  }
+
+  function enterApp(_mode) {
+    if (appEntered) return;
+    appEntered = true;
+
+    setLoginDrawerOpen(false);
+    if (els.loginGate) {
+      els.loginGate.classList.add("hidden");
+    }
+
+    if (els.splash) {
+      els.splash.classList.remove("hidden", "fade-out", "active");
+      void els.splash.offsetWidth;
+      els.splash.classList.add("active");
+      setTimeout(() => {
+        if (!els.splash) return;
+        els.splash.classList.add("fade-out");
+        setTimeout(() => {
+          if (!els.splash) return;
+          els.splash.classList.add("hidden");
+          els.splash.classList.remove("active", "fade-out");
+        }, 260);
+      }, 3000);
+    }
+
+    refreshData();
+    connectEventsWs();
+  }
+
+  function setupLoginGate() {
+    if (!els.loginGate) {
+      enterApp("direct");
+      return;
+    }
+
+    try {
+      const remembered = localStorage.getItem("cobravoz_remember_email");
+      if (remembered && els.loginEmail) {
+        els.loginEmail.value = remembered;
+        if (els.loginRemember) els.loginRemember.checked = true;
+      }
+    } catch (_) {}
+
+    if (els.loginTogglePw && els.loginPassword) {
+      els.loginTogglePw.addEventListener("click", () => {
+        const show = els.loginPassword.type === "password";
+        els.loginPassword.type = show ? "text" : "password";
+        if (els.loginEyeOpen && els.loginEyeClosed) {
+          els.loginEyeOpen.classList.toggle("hidden", !show);
+          els.loginEyeClosed.classList.toggle("hidden", show);
+        }
+      });
+    }
+
+    if (els.loginForm) {
+      els.loginForm.addEventListener("submit", (e) => {
+        e.preventDefault();
+        const email = els.loginEmail ? els.loginEmail.value.trim() : "";
+        const password = els.loginPassword ? els.loginPassword.value.trim() : "";
+        if (!email || !password) {
+          showLoginFeedback("Ingresa tu correo electrónico y contraseña, o usa el botón Demo.");
+          return;
+        }
+        try {
+          if (els.loginRemember && els.loginRemember.checked) {
+            localStorage.setItem("cobravoz_remember_email", email);
+          } else {
+            localStorage.removeItem("cobravoz_remember_email");
+          }
+        } catch (_) {}
+        enterApp("login");
+      });
+    }
+
+    if (els.demoAccessBtn) {
+      els.demoAccessBtn.addEventListener("click", () => {
+        enterApp("demo");
+      });
+    }
+
+    if (els.loginMenuBtn) {
+      els.loginMenuBtn.addEventListener("click", () => {
+        setLoginDrawerOpen(true);
+      });
+    }
+    if (els.loginDrawerClose) {
+      els.loginDrawerClose.addEventListener("click", () => {
+        setLoginDrawerOpen(false);
+      });
+    }
+    if (els.loginDrawerBackdrop) {
+      els.loginDrawerBackdrop.addEventListener("click", () => {
+        setLoginDrawerOpen(false);
+      });
+    }
+    document.addEventListener("keydown", (event) => {
+      if (event.key === "Escape" && els.loginDrawer && !els.loginDrawer.classList.contains("hidden")) {
+        setLoginDrawerOpen(false);
+      }
+    });
+
+    [els.loginForgotBtn, els.loginRegisterBtn]
+      .filter(Boolean)
+      .forEach((btn) => {
+        btn.addEventListener("click", () => {
+          showLoginFeedback(
+            "Para esta demo puedes ingresar directo con el botón Demo o con tu correo y contraseña."
+          );
+        });
+      });
+  }
+
   async function init() {
     syncPlaceholder();
     window.matchMedia("(max-width: 639px)").addEventListener("change", syncPlaceholder);
     setupPwa();
-    setTimeout(() => {
-      if (els.splash) {
-        els.splash.classList.add("fade-out");
-        setTimeout(() => els.splash.remove(), 260);
-      }
-    }, 3000);
-
-    await refreshData();
-    connectEventsWs();
+    setupLoginGate();
   }
 
   init();

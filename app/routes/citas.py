@@ -91,6 +91,13 @@ async def update_cita_estado(
     if updated is None:
         raise HTTPException(status_code=404, detail="Cita no encontrada")
 
+    if body.estado == "cancelada" and updated.cobro_id:
+        linked_cobro = repo.get_cobro(updated.cobro_id)
+        if linked_cobro is not None and linked_cobro.estado == "pendiente":
+            cancelled_cobro = repo.update_status(linked_cobro.id, estado="cancelado")
+            if cancelled_cobro is not None:
+                await hub.broadcast_ui("cobro_updated", cancelled_cobro.model_dump())
+
     resumen = repo.get_resumen_dia()
     await hub.broadcast_ui("cita_updated", updated.model_dump())
     await hub.broadcast_ui("resumen_updated", resumen.model_dump())
@@ -155,7 +162,7 @@ async def orquestar_texto(body: CobroTextRequest, request: Request) -> Orchestra
         return OrchestratorResult(
             intent="cobro",
             cobro=cobro,
-            message=f"Cobro CoDi de ${cobro.amount:,.2f} generado.",
+            message=f"Cobro QR de ${cobro.amount:,.2f} generado.",
         )
     except GuardrailViolation as exc:
         _raise_guardrail(exc)

@@ -87,15 +87,15 @@ def validate_amount(amount: float, max_amount: float) -> float:
         raise GuardrailViolation(
             status_code=422,
             code="INVALID_AMOUNT",
-            message="El monto debe ser mayor a $0.00 MXN.",
+            message="El monto debe ser mayor a $0.00 pesos.",
         )
     if rounded > max_amount:
         raise GuardrailViolation(
             status_code=422,
             code="AMOUNT_LIMIT_EXCEEDED",
             message=(
-                f"El monto ${rounded:,.2f} MXN supera el tope máximo permitido "
-                f"de ${max_amount:,.2f} MXN por cobro."
+                f"El monto ${rounded:,.2f} supera el tope máximo permitido "
+                f"de ${max_amount:,.2f} pesos por cobro."
             ),
         )
     return rounded
