@@ -52,12 +52,11 @@ window.CobraVoiceClient = (() => {
     buffer.copyToChannel(float32, 0);
     const src = audioCtx.createBufferSource();
     src.buffer = buffer;
-    src.playbackRate.value = 1.08;
     src.connect(playbackGain);
     const now = audioCtx.currentTime;
     if (nextPlayTime < now) nextPlayTime = now;
     src.start(nextPlayTime);
-    nextPlayTime += buffer.duration / src.playbackRate.value;
+    nextPlayTime += buffer.duration;
   }
 
   function formatMicError(err) {
@@ -427,10 +426,7 @@ window.CobraVoiceClient = (() => {
           startMeter();
           handlers.onReady({ model: tokenData.model });
 
-          if (greetingTimer) clearTimeout(greetingTimer);
-          greetingTimer = setTimeout(() => {
-            greetingTimer = null;
-            if (!active || !ws || ws.readyState !== WebSocket.OPEN) return;
+          if (ws && ws.readyState === WebSocket.OPEN) {
             ws.send(
               JSON.stringify({
                 clientContent: {
@@ -440,7 +436,7 @@ window.CobraVoiceClient = (() => {
                       parts: [
                         {
                           text:
-                            "[INICIO DE SESION]: Saluda a Pinker con voz amable, fluida y natural " +
+                            "[INICIO DE SESION]: Saluda a Pinker con voz amable y natural " +
                             "(en 1 oración corta) y pregúntale qué cobro o cita preparamos hoy.",
                         },
                       ],
@@ -450,7 +446,7 @@ window.CobraVoiceClient = (() => {
                 },
               })
             );
-          }, 1000);
+          }
           return;
         }
 
