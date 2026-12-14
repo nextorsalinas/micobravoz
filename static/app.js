@@ -422,8 +422,9 @@
 
       const left = document.createElement("div");
       left.innerHTML = `
-        <div class="movement-title">${cita.servicio} · ${cita.cliente}</div>
-        <div class="movement-sub"><span class="cita-time">${cita.fecha_hora}</span> · ${cita.categoria}</div>
+        <div class="movement-title">${cita.cliente}</div>
+        <div class="movement-sub"><span class="cita-time">${cita.fecha_hora}</span></div>
+        <div class="movement-sub">${cita.servicio} · ${cita.categoria}</div>
       `;
 
       const paidAmount = paidByCitaId.get(cita.id) || 0;

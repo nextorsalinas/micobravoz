@@ -17,6 +17,9 @@ window.CobraVoiceClient = (() => {
   let active = false;
   let paused = false;
   let setupDone = false;
+  let awaitingGreeting = false;
+  let greetingTimer = null;
+  let unmuteTimer = null;
 
   function arrayBufferToBase64(buffer) {
     const bytes = new Uint8Array(buffer);
@@ -49,11 +52,12 @@ window.CobraVoiceClient = (() => {
     buffer.copyToChannel(float32, 0);
     const src = audioCtx.createBufferSource();
     src.buffer = buffer;
+    src.playbackRate.value = 1.08;
     src.connect(playbackGain);
     const now = audioCtx.currentTime;
     if (nextPlayTime < now) nextPlayTime = now;
     src.start(nextPlayTime);
-    nextPlayTime += buffer.duration;
+    nextPlayTime += buffer.duration / src.playbackRate.value;
   }
 
   function formatMicError(err) {
@@ -318,6 +322,7 @@ window.CobraVoiceClient = (() => {
     active = true;
     paused = false;
     setupDone = false;
+    awaitingGreeting = true;
 
     ws.onopen = () => {
       if (!ws || ws.readyState !== WebSocket.OPEN) return;
@@ -350,7 +355,7 @@ window.CobraVoiceClient = (() => {
             }
             workletNode = new AudioWorkletNode(audioCtx, "pcm-capture-processor");
             workletNode.port.onmessage = (e) => {
-              if (!paused && ws && ws.readyState === WebSocket.OPEN) {
+              if (!paused && !awaitingGreeting && ws && ws.readyState === WebSocket.OPEN) {
                 ws.send(
                   JSON.stringify({
                     realtimeInput: {
@@ -369,7 +374,10 @@ window.CobraVoiceClient = (() => {
           startMeter();
           handlers.onReady({ model: tokenData.model });
 
-          if (ws && ws.readyState === WebSocket.OPEN) {
+          if (greetingTimer) clearTimeout(greetingTimer);
+          greetingTimer = setTimeout(() => {
+            greetingTimer = null;
+            if (!active || !ws || ws.readyState !== WebSocket.OPEN) return;
             ws.send(
               JSON.stringify({
                 clientContent: {
@@ -379,8 +387,8 @@ window.CobraVoiceClient = (() => {
                       parts: [
                         {
                           text:
-                            "[INICIO DE SESION]: Saluda a Pinker con calma, ritmo pausado y voz amable " +
-                            "(en 1 oración corta, sin prisas) y pregúntale qué cobro o cita preparamos hoy.",
+                            "[INICIO DE SESION]: Saluda a Pinker con voz amable, fluida y natural " +
+                            "(en 1 oración corta) y pregúntale qué cobro o cita preparamos hoy.",
                         },
                       ],
                     },
@@ -389,7 +397,7 @@ window.CobraVoiceClient = (() => {
                 },
               })
             );
-          }
+          }, 1000);
           return;
         }
 
@@ -412,8 +420,20 @@ window.CobraVoiceClient = (() => {
               playPcm24k(bytes.buffer);
             }
           }
-          if (content.turnComplete && handlers.onTurnComplete) {
-            handlers.onTurnComplete();
+          if (content.turnComplete) {
+            if (awaitingGreeting) {
+              const remainingMs = audioCtx
+                ? Math.max(0, (nextPlayTime - audioCtx.currentTime) * 1000) + 250
+                : 250;
+              if (unmuteTimer) clearTimeout(unmuteTimer);
+              unmuteTimer = setTimeout(() => {
+                unmuteTimer = null;
+                awaitingGreeting = false;
+              }, remainingMs);
+            }
+            if (handlers.onTurnComplete) {
+              handlers.onTurnComplete();
+            }
           }
         }
 
@@ -453,6 +473,15 @@ window.CobraVoiceClient = (() => {
     active = false;
     paused = false;
     setupDone = false;
+    awaitingGreeting = false;
+    if (greetingTimer) {
+      clearTimeout(greetingTimer);
+      greetingTimer = null;
+    }
+    if (unmuteTimer) {
+      clearTimeout(unmuteTimer);
+      unmuteTimer = null;
+    }
     nextPlayTime = 0;
     if (meterRaf) {
       cancelAnimationFrame(meterRaf);
