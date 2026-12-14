@@ -1411,6 +1411,11 @@ html, body {
   margin-top: 2px;
 }
 
+.cita-paid-amount {
+  color: #059669;
+  font-weight: 700;
+}
+
 .cita-actions {
   display: flex;
   gap: 6px;

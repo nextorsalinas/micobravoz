@@ -341,9 +341,23 @@
         <div class="movement-sub"><span class="cita-time">${cita.fecha_hora}</span> · ${cita.categoria}</div>
       `;
 
+      const linkedPaidCobro = cita.cobro_id
+        ? (state.cobros || []).find((m) => m.id === cita.cobro_id && m.estado === "pagado")
+        : null;
+      const paidAmount =
+        cita.adelanto_pagado && Number(cita.adelanto_monto) > 0
+          ? Number(cita.adelanto_monto)
+          : linkedPaidCobro
+            ? Number(linkedPaidCobro.amount)
+            : 0;
+      const paidHtml =
+        paidAmount > 0
+          ? `<div class="movement-title mono cita-paid-amount">Pagó ${formatMoney(paidAmount)}</div>`
+          : "";
+
       const right = document.createElement("div");
       right.className = "movement-right";
-      right.innerHTML = `<span class="status-tag ${badge.cls}">${badge.label}</span>`;
+      right.innerHTML = `${paidHtml}<span class="status-tag ${badge.cls}">${badge.label}</span>`;
 
       const actions = document.createElement("div");
       actions.className = "cita-actions";
