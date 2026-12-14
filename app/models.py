@@ -182,6 +182,17 @@ class CitaStatusUpdate(BaseModel):
     estado: CitaStatus
 
 
+class CitaFechaUpdate(BaseModel):
+    """Payload to reschedule an appointment date/time."""
+
+    fecha_hora: str = Field(..., min_length=1, max_length=80)
+
+    @field_validator("fecha_hora")
+    @classmethod
+    def _strip_fecha(cls, value: str) -> str:
+        return value.strip()
+
+
 class OrchestratorResult(BaseModel):
     """Unified response returned by POST /api/orquestar."""
 

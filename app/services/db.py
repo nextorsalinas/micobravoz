@@ -561,6 +561,28 @@ class CobroRepository:
             self._memory_citas[cita_id] = updated
         return updated
 
+    def update_cita_fecha(
+        self,
+        cita_id: str,
+        fecha_hora: str,
+    ) -> Optional[CitaRecord]:
+        """Update an appointment's scheduled date and time."""
+        current = self.get_cita(cita_id)
+        if current is None:
+            return None
+
+        updated = current.model_copy(update={"fecha_hora": fecha_hora})
+        if self._citas_table is not None:
+            try:
+                self._citas_table.put_item(Item=_to_dynamo(updated.model_dump()))
+                return updated
+            except Exception as exc:
+                self._fallback_to_memory("update cita fecha", exc)
+
+        with self._lock:
+            self._memory_citas[cita_id] = updated
+        return updated
+
     def confirm_cita_by_qr_id(self, codi_qr_id: str) -> Optional[CitaRecord]:
         """Confirm an appointment automatically when its advance QR is paid."""
         cita = self.find_cita_by_codi_qr_id(codi_qr_id)

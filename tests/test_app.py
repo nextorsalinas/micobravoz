@@ -1036,3 +1036,75 @@ def test_normalize_cita_fecha_formats_day_month_year_and_time() -> None:
         == "Viernes 18 de diciembre 2026 · 5:00 pm"
     )
     assert normalize_cita_fecha("Por confirmar", now_mx=ref) == "Por confirmar"
+
+
+def test_cita_slot_conflict_guardrail_and_reschedule() -> None:
+    settings = _test_settings()
+    app = create_app(
+        settings=settings,
+        repo=CobroRepository(settings, force_memory=True),
+        pey_client=PeyClient(settings, transport=_mock_pey_transport()),
+    )
+    client = TestClient(app)
+
+    c1 = client.post(
+        "/api/citas",
+        json={
+            "cliente": "Liliana",
+            "servicio": "Peinado",
+            "fecha_hora": "18 de diciembre 2026 5:00 pm",
+        },
+    )
+    assert c1.status_code == 200
+    c1_id = c1.json()["cita"]["id"]
+
+    # Same slot must be blocked with 409 CITA_SLOT_CONFLICT
+    dup = client.post(
+        "/api/citas",
+        json={
+            "cliente": "María",
+            "servicio": "Corte",
+            "fecha_hora": "18 de diciembre 2026 5:00 pm",
+        },
+    )
+    assert dup.status_code == 409
+    assert dup.json()["detail"]["error_type"] == "CITA_SLOT_CONFLICT"
+
+    # Different slot succeeds
+    c2 = client.post(
+        "/api/citas",
+        json={
+            "cliente": "María",
+            "servicio": "Corte",
+            "fecha_hora": "19 de diciembre 2026 11:00 am",
+        },
+    )
+    assert c2.status_code == 200
+    c2_id = c2.json()["cita"]["id"]
+
+    # Rescheduling c2 onto c1's slot is blocked (409)
+    bad_edit = client.post(
+        f"/api/citas/{c2_id}/fecha",
+        json={"fecha_hora": "18 de diciembre 2026 5:00 pm"},
+    )
+    assert bad_edit.status_code == 409
+
+    # Rescheduling c2 to a free slot succeeds and normalizes date
+    ok_edit = client.post(
+        f"/api/citas/{c2_id}/fecha",
+        json={"fecha_hora": "20 de diciembre 2026 3:00 pm"},
+    )
+    assert ok_edit.status_code == 200
+    assert ok_edit.json()["fecha_hora"] == "Domingo 20 de diciembre 2026 · 3:00 pm"
+
+    # Cancelling c1 frees its slot so a new cita can book it
+    assert client.post(f"/api/citas/{c1_id}/estado", json={"estado": "cancelada"}).status_code == 200
+    rebook = client.post(
+        "/api/citas",
+        json={
+            "cliente": "Sofía",
+            "servicio": "Tinte",
+            "fecha_hora": "18 de diciembre 2026 5:00 pm",
+        },
+    )
+    assert rebook.status_code == 200

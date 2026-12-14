@@ -12,7 +12,38 @@ from typing import Optional
 from fastapi import Request
 
 from app.models import ChargeKind, CobroRecord
-from app.services.db import CobroRepository
+from app.services.db import ACTIVE_CITA_STATUSES, CobroRepository
+
+
+def _normalize_slot_key(fecha_hora: str) -> str:
+    return " ".join((fecha_hora or "").lower().strip().split())
+
+
+def check_cita_slot_available(
+    repo: CobroRepository,
+    fecha_hora: str,
+    exclude_cita_id: Optional[str] = None,
+) -> None:
+    """Prevent double-booking two active appointments at the same date and time."""
+    key = _normalize_slot_key(fecha_hora)
+    if not key or key == "por confirmar":
+        return
+
+    for existing in repo.list_citas():
+        if existing.estado not in ACTIVE_CITA_STATUSES:
+            continue
+        if exclude_cita_id and existing.id == exclude_cita_id:
+            continue
+        if _normalize_slot_key(existing.fecha_hora) == key:
+            raise GuardrailViolation(
+                status_code=409,
+                code="CITA_SLOT_CONFLICT",
+                message=(
+                    f"Ya existe una cita agendada para {fecha_hora} "
+                    f"({existing.cliente} · {existing.servicio}). "
+                    "Elige otro horario o edita la cita existente."
+                ),
+            )
 
 _INJECTION_PATTERNS = (
     r"ignora\s+(?:todas\s+)?(?:tus|las)\s+(?:instrucciones|reglas)",

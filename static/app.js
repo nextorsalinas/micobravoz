@@ -313,6 +313,27 @@
     if (resp.ok) await refreshData();
   }
 
+  async function updateCitaFecha(citaId, fechaHora) {
+    const resp = await fetch(`/api/citas/${citaId}/fecha`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ fecha_hora: fechaHora }),
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) {
+      const detail = data && data.detail;
+      const msg =
+        detail && typeof detail === "object"
+          ? detail.message || detail.error_type
+          : typeof detail === "string"
+            ? detail
+            : "No se pudo cambiar la fecha de la cita.";
+      return { ok: false, error: msg };
+    }
+    await refreshData();
+    return { ok: true, cita: data };
+  }
+
   function normalizeName(val) {
     return String(val || "")
       .toLowerCase()
@@ -449,6 +470,49 @@
           confirmBtn.addEventListener("click", () => updateCitaEstado(cita.id, "confirmada"));
           actions.appendChild(confirmBtn);
         }
+
+        const editBtn = document.createElement("button");
+        editBtn.type = "button";
+        editBtn.className = "mini-btn";
+        editBtn.textContent = "Editar";
+        editBtn.addEventListener("click", () => {
+          const existingForm = left.querySelector(".cita-edit-form");
+          if (existingForm) {
+            existingForm.remove();
+            return;
+          }
+          const form = document.createElement("form");
+          form.className = "cita-edit-form";
+          form.innerHTML = `
+            <input type="text" class="cita-edit-input" value="${String(cita.fecha_hora || "").replace(/"/g, "&quot;")}" placeholder="Ej. sábado 19 de diciembre 11:00 am" required />
+            <div class="cita-edit-btns">
+              <button type="submit" class="mini-btn mini-btn-brand">Guardar</button>
+              <button type="button" class="mini-btn cita-edit-cancel">Cerrar</button>
+            </div>
+            <p class="cita-edit-err hidden" role="alert"></p>
+          `;
+          const input = form.querySelector(".cita-edit-input");
+          const errEl = form.querySelector(".cita-edit-err");
+          const saveBtn = form.querySelector("button[type='submit']");
+          form.querySelector(".cita-edit-cancel").addEventListener("click", () => form.remove());
+          form.addEventListener("submit", async (ev) => {
+            ev.preventDefault();
+            const val = input.value.trim();
+            if (!val) return;
+            saveBtn.disabled = true;
+            errEl.classList.add("hidden");
+            const res = await updateCitaFecha(cita.id, val);
+            if (!res.ok) {
+              errEl.textContent = res.error;
+              errEl.classList.remove("hidden");
+              saveBtn.disabled = false;
+            }
+          });
+          left.appendChild(form);
+          input.focus();
+          input.select();
+        });
+        actions.appendChild(editBtn);
 
         const doneBtn = document.createElement("button");
         doneBtn.type = "button";

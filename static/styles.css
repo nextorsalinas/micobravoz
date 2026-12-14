@@ -1461,6 +1461,44 @@ html, body {
   font-weight: 700;
 }
 
+.cita-edit-form {
+  margin-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-width: 340px;
+}
+
+.cita-edit-input {
+  width: 100%;
+  height: 34px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1.5px solid var(--slate-200);
+  background: var(--white);
+  color: var(--slate-900);
+  font-family: var(--font-sans);
+  font-size: 0.82rem;
+}
+
+.cita-edit-input:focus {
+  outline: none;
+  border-color: var(--brand);
+  box-shadow: 0 0 0 3px rgba(14, 165, 233, 0.14);
+}
+
+.cita-edit-btns {
+  display: flex;
+  gap: 6px;
+}
+
+.cita-edit-err {
+  margin: 0;
+  font-size: 0.76rem;
+  color: #dc2626;
+  font-weight: 500;
+}
+
 .cita-actions {
   display: flex;
   gap: 6px;

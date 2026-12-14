@@ -8,6 +8,7 @@ from fastapi import APIRouter, HTTPException, Query, Request
 
 from app.models import (
     CitaCreate,
+    CitaFechaUpdate,
     CitaRecord,
     CitaStatusUpdate,
     CobroCreate,
@@ -17,10 +18,11 @@ from app.models import (
 from app.services.cobro_ops import execute_create_cobro, execute_schedule_cita
 from app.services.guardrails import (
     GuardrailViolation,
+    check_cita_slot_available,
     get_client_ip,
     validate_instruction_text,
 )
-from app.services.parser import parse_orchestrator_instruction
+from app.services.parser import normalize_cita_fecha, parse_orchestrator_instruction
 from app.services.pey import PeyAPIError
 
 router = APIRouter(prefix="/api", tags=["citas", "orquestador"])
@@ -101,6 +103,31 @@ async def update_cita_estado(
     resumen = repo.get_resumen_dia()
     await hub.broadcast_ui("cita_updated", updated.model_dump())
     await hub.broadcast_ui("resumen_updated", resumen.model_dump())
+    return updated
+
+
+@router.post("/citas/{cita_id}/fecha", response_model=CitaRecord)
+async def update_cita_fecha(
+    cita_id: str, body: CitaFechaUpdate, request: Request
+) -> CitaRecord:
+    """Reschedule an appointment to a new date/time with double-booking protection."""
+    repo = request.app.state.repo
+    hub = request.app.state.hub
+    existing = repo.get_cita(cita_id)
+    if existing is None:
+        raise HTTPException(status_code=404, detail="Cita no encontrada")
+
+    fecha_normalizada = normalize_cita_fecha(body.fecha_hora)
+    try:
+        check_cita_slot_available(repo, fecha_normalizada, exclude_cita_id=cita_id)
+    except GuardrailViolation as exc:
+        _raise_guardrail(exc)
+
+    updated = repo.update_cita_fecha(cita_id, fecha_hora=fecha_normalizada)
+    if updated is None:
+        raise HTTPException(status_code=404, detail="Cita no encontrada")
+
+    await hub.broadcast_ui("cita_updated", updated.model_dump())
     return updated
 
 
