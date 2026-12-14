@@ -979,7 +979,6 @@
       els.orbWaves.classList.toggle("hidden", !conversing);
     }
     if (els.voicePillBtn) {
-      els.voicePillBtn.classList.remove("is-connecting");
       els.voicePillBtn.classList.toggle("is-cta", !conversing);
       els.voicePillBtn.classList.toggle("is-active", conversing);
     }
@@ -1014,14 +1013,10 @@
 
       hideError();
       els.voicePillBtn.disabled = true;
-      els.voicePillBtn.classList.add("is-connecting");
-      if (els.voicePillText) {
-        els.voicePillText.textContent = "Contactando a CobraVoz…";
-      }
       if (els.voiceOrb) {
         els.voiceOrb.classList.remove("conversing", "paused");
         els.voiceOrb.classList.add("connecting");
-        els.voiceOrb.style.setProperty("--wave-amp", "0.28");
+        els.voiceOrb.style.setProperty("--wave-amp", "0.18");
       }
       if (els.orbMicIcon && els.orbWaves) {
         els.orbMicIcon.classList.add("hidden");
@@ -1029,7 +1024,7 @@
       }
       liveRole = "status";
       liveBuffer = "";
-      setInputCaption("Contactando a CobraVoz…", true);
+      setInputCaption("Conectando con CobraVoz…", true);
 
       await window.CobraVoiceClient.start({
         onReady: () => {
