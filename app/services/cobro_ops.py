@@ -13,7 +13,7 @@ from app.services.db import CobroRepository, utc_now_iso
 def _normalize_client(name: str) -> str:
     return " ".join((name or "").lower().strip().split())
 from app.services.guardrails import find_recent_duplicate_pending, validate_amount
-from app.services.parser import classify_category
+from app.services.parser import classify_category, normalize_cita_fecha
 from app.services.pey import PeyClient
 from app.services.realtime import RealtimeHub
 
@@ -119,6 +119,7 @@ async def execute_schedule_cita(
     resolved = settings or get_settings()
     cita_id = str(uuid.uuid4())
     categoria = payload.categoria or classify_category(payload.servicio)
+    fecha_normalizada = normalize_cita_fecha(payload.fecha_hora)
     cobro_record: Optional[CobroRecord] = None
 
     if payload.adelanto_monto is not None and payload.adelanto_monto > 0:
@@ -139,7 +140,7 @@ async def execute_schedule_cita(
             cliente=payload.cliente,
             categoria=categoria,
             tipo="adelanto",
-            cita_fecha=payload.fecha_hora,
+            cita_fecha=fecha_normalizada,
             cita_id=cita_id,
             estado="pendiente",
             expiration=qr_result.expiration,
@@ -154,7 +155,7 @@ async def execute_schedule_cita(
         cliente=payload.cliente,
         servicio=payload.servicio,
         categoria=categoria,
-        fecha_hora=payload.fecha_hora,
+        fecha_hora=fecha_normalizada,
         estado="pendiente_adelanto" if cobro_record is not None else "agendada",
         adelanto_monto=(
             round(payload.adelanto_monto, 2) if payload.adelanto_monto else None

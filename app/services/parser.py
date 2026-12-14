@@ -6,12 +6,56 @@ import json
 import logging
 import re
 from dataclasses import dataclass
+from datetime import date, datetime, timedelta, timezone
 from typing import Optional
 
 from app.config import CATEGORIES, Settings, build_genai_client
 from app.models import CategoryType, ChargeKind, OrchestratorIntent, ParsedCobro
 
 logger = logging.getLogger(__name__)
+_MX_TZ = timezone(timedelta(hours=-6))
+_WEEKDAYS_ES = ("Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado", "Domingo")
+_MONTHS_ES = (
+    "",
+    "enero",
+    "febrero",
+    "marzo",
+    "abril",
+    "mayo",
+    "junio",
+    "julio",
+    "agosto",
+    "septiembre",
+    "octubre",
+    "noviembre",
+    "diciembre",
+)
+_WEEKDAY_MAP = {
+    "lunes": 0,
+    "martes": 1,
+    "miercoles": 2,
+    "miércoles": 2,
+    "jueves": 3,
+    "viernes": 4,
+    "sabado": 5,
+    "sábado": 5,
+    "domingo": 6,
+}
+_MONTH_MAP = {
+    "enero": 1,
+    "febrero": 2,
+    "marzo": 3,
+    "abril": 4,
+    "mayo": 5,
+    "junio": 6,
+    "julio": 7,
+    "agosto": 8,
+    "septiembre": 9,
+    "setiembre": 9,
+    "octubre": 10,
+    "noviembre": 11,
+    "diciembre": 12,
+}
 
 CATEGORY_KEYWORDS: tuple[tuple[CategoryType, tuple[str, ...]], ...] = (
     (
@@ -447,3 +491,112 @@ async def parse_orchestrator_instruction(
     except Exception as exc:
         logger.warning("Gemini orchestrator fallback to rules (%s)", exc)
         return parse_orchestrator_with_rules(text)
+
+
+def _extract_time_label(raw: str) -> Optional[str]:
+    low = raw.lower()
+    m = re.search(
+        r"\b(\d{1,2})(?::(\d{2}))?\s*(a\.?\s*m\.?|p\.?\s*m\.?)\b",
+        low,
+    )
+    if m:
+        hour = int(m.group(1))
+        minute = int(m.group(2) or 0)
+        ampm = "am" if m.group(3).startswith("a") else "pm"
+        if 1 <= hour <= 12 and 0 <= minute <= 59:
+            return f"{hour}:{minute:02d} {ampm}"
+
+    m2 = re.search(
+        r"\b(?:a\s+las?|las?)\s+(\d{1,2})(?::(\d{2}))?(?:\s+(?:de\s+la\s+)?(mañana|manana|tarde|noche))?\b",
+        low,
+    )
+    if not m2:
+        m2 = re.search(r"\b(\d{1,2}):(\d{2})(?:\s*hrs?)?\b", low)
+    if m2:
+        hour = int(m2.group(1))
+        minute = int(m2.group(2) or 0)
+        period_word = m2.group(3) if m2.lastindex and m2.lastindex >= 3 else None
+        if 0 <= minute <= 59:
+            if 13 <= hour <= 23:
+                return f"{hour - 12}:{minute:02d} pm"
+            if hour == 0:
+                return f"12:{minute:02d} am"
+            if 1 <= hour <= 12:
+                if period_word in {"tarde", "noche"}:
+                    ampm = "pm"
+                elif period_word in {"mañana", "manana"}:
+                    ampm = "am"
+                elif hour == 12:
+                    ampm = "pm"
+                elif 1 <= hour <= 7:
+                    ampm = "pm"
+                else:
+                    ampm = "am"
+                return f"{hour}:{minute:02d} {ampm}"
+    return None
+
+
+def normalize_cita_fecha(raw_fecha: str, now_mx: Optional[datetime] = None) -> str:
+    """Normalize Spanish appointment date/time into 'Día DD de mes YYYY · H:MM am/pm'."""
+    clean = (raw_fecha or "").strip()
+    if not clean or clean.lower() == "por confirmar":
+        return clean or "Por confirmar"
+
+    ref = now_mx or datetime.now(_MX_TZ)
+    today = ref.date()
+    low = clean.lower()
+    resolved_date: Optional[date] = None
+
+    m_explicit = re.search(
+        r"\b(\d{1,2})\s+de\s+(enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|setiembre|octubre|noviembre|diciembre)(?:\s+(?:de\s+|del\s+)?(\d{4}))?\b",
+        low,
+    )
+    if m_explicit:
+        day = int(m_explicit.group(1))
+        month = _MONTH_MAP[m_explicit.group(2)]
+        year = int(m_explicit.group(3)) if m_explicit.group(3) else today.year
+        try:
+            candidate = date(year, month, day)
+            if not m_explicit.group(3) and (today - candidate).days > 30:
+                candidate = date(year + 1, month, day)
+            resolved_date = candidate
+        except ValueError:
+            resolved_date = None
+
+    if resolved_date is None:
+        m_slash = re.search(r"\b(\d{1,2})[/-](\d{1,2})(?:[/-](\d{2,4}))?\b", low)
+        if m_slash:
+            day = int(m_slash.group(1))
+            month = int(m_slash.group(2))
+            raw_year = m_slash.group(3)
+            year = int(raw_year) if raw_year else today.year
+            if year < 100:
+                year += 2000
+            try:
+                resolved_date = date(year, month, day)
+            except ValueError:
+                resolved_date = None
+
+    if resolved_date is None:
+        if "pasado mañana" in low or "pasado manana" in low:
+            resolved_date = today + timedelta(days=2)
+        elif re.search(r"\bmañana\b|\bmanana\b", low) and "de la mañana" not in low and "de la manana" not in low:
+            resolved_date = today + timedelta(days=1)
+        elif re.search(r"\bhoy\b", low):
+            resolved_date = today
+        else:
+            for wd_name, wd_idx in _WEEKDAY_MAP.items():
+                if re.search(rf"\b{wd_name}\b", low):
+                    delta = (wd_idx - today.weekday()) % 7
+                    if delta == 0 and ("próximo" in low or "proximo" in low or "siguiente" in low):
+                        delta = 7
+                    resolved_date = today + timedelta(days=delta)
+                    break
+
+    time_label = _extract_time_label(clean)
+    if resolved_date is not None:
+        wd_label = _WEEKDAYS_ES[resolved_date.weekday()]
+        date_str = f"{wd_label} {resolved_date.day} de {_MONTHS_ES[resolved_date.month]} {resolved_date.year}"
+        return f"{date_str} · {time_label}" if time_label else date_str
+
+    return clean

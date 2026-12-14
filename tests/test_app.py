@@ -1016,3 +1016,23 @@ def test_resumen_dia_supports_dia_semana_mes_periods(monkeypatch) -> None:
     assert "7 días" in r_sem["fecha"]
     assert r_mes["total_pagado"] == 600.0
     assert r_mes["fecha"] == "Diciembre 2026"
+
+
+def test_normalize_cita_fecha_formats_day_month_year_and_time() -> None:
+    from datetime import datetime, timedelta, timezone
+    from app.services.parser import normalize_cita_fecha
+
+    ref = datetime(2026, 12, 14, 14, 0, tzinfo=timezone(timedelta(hours=-6)))
+    assert (
+        normalize_cita_fecha("viernes a las 5 de la tarde", now_mx=ref)
+        == "Viernes 18 de diciembre 2026 · 5:00 pm"
+    )
+    assert (
+        normalize_cita_fecha("mañana a las 11am", now_mx=ref)
+        == "Martes 15 de diciembre 2026 · 11:00 am"
+    )
+    assert (
+        normalize_cita_fecha("18 de diciembre 2026 5:00 pm", now_mx=ref)
+        == "Viernes 18 de diciembre 2026 · 5:00 pm"
+    )
+    assert normalize_cita_fecha("Por confirmar", now_mx=ref) == "Por confirmar"
