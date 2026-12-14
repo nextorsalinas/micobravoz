@@ -69,6 +69,7 @@ async def health(request: Request) -> dict[str, object]:
         "pey_configured": bool(settings.pey_api_key),
         "gemini_configured": settings.gemini_configured,
         "webhook_secret_configured": bool(settings.pey_webhook_secret),
+        "tienda_table_isolated": bool(settings.dynamodb_tienda_cobros_table),
         "max_charge_amount": settings.max_charge_amount,
         "rate_limit_per_minute": settings.rate_limit_per_minute,
         "categories": list(CATEGORIES),

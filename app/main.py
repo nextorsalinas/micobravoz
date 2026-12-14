@@ -13,6 +13,7 @@ from app.config import BASE_DIR, Settings, get_settings
 from app.routes.citas import router as citas_router
 from app.routes.cobros import router as cobros_router
 from app.routes.webhooks import router as webhooks_router
+from app.routes.woo import router as woo_router
 from app.routes.ws import router as ws_router
 from app.services.db import CobroRepository
 from app.services.guardrails import RateLimiter
@@ -44,6 +45,7 @@ def create_app(
     app.include_router(cobros_router)
     app.include_router(citas_router)
     app.include_router(webhooks_router)
+    app.include_router(woo_router)
     app.include_router(ws_router)
 
     @app.middleware("http")

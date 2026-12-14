@@ -7,3 +7,4 @@ infra/.lambda_build/
 infra/cdk.out/
 infra/cdk.out.deploy/
 cdk.out/
+wordprees.md

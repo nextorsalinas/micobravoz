@@ -59,6 +59,12 @@ class CobraVozStack(Stack):
                 name="codi_qr_id", type=dynamodb.AttributeType.STRING
             ),
         )
+        cobros_table.add_global_secondary_index(
+            index_name="external_ref-index",
+            partition_key=dynamodb.Attribute(
+                name="external_ref", type=dynamodb.AttributeType.STRING
+            ),
+        )
 
         citas_table = dynamodb.Table(
             self,
@@ -74,6 +80,26 @@ class CobraVozStack(Stack):
             ),
         )
 
+        tienda_cobros_table = dynamodb.Table(
+            self,
+            "TiendaCobrosTable",
+            partition_key=dynamodb.Attribute(name="id", type=dynamodb.AttributeType.STRING),
+            billing_mode=dynamodb.BillingMode.PAY_PER_REQUEST,
+            removal_policy=RemovalPolicy.DESTROY,
+        )
+        tienda_cobros_table.add_global_secondary_index(
+            index_name="codi_qr_id-index",
+            partition_key=dynamodb.Attribute(
+                name="codi_qr_id", type=dynamodb.AttributeType.STRING
+            ),
+        )
+        tienda_cobros_table.add_global_secondary_index(
+            index_name="external_ref-index",
+            partition_key=dynamodb.Attribute(
+                name="external_ref", type=dynamodb.AttributeType.STRING
+            ),
+        )
+
         api_fn = _lambda.Function(
             self,
             "CobraVozApiFunction",
@@ -85,6 +111,7 @@ class CobraVozStack(Stack):
             environment={
                 "DYNAMODB_COBROS_TABLE": cobros_table.table_name,
                 "DYNAMODB_CITAS_TABLE": citas_table.table_name,
+                "DYNAMODB_TIENDA_COBROS_TABLE": tienda_cobros_table.table_name,
                 "PEY_API_KEY": cfg("PEY_API_KEY"),
                 "PEY_API_BASE_URL": cfg("PEY_API_BASE_URL", "https://api.pey.mx"),
                 "PEY_WEBHOOK_SECRET": cfg("PEY_WEBHOOK_SECRET"),
@@ -94,11 +121,15 @@ class CobraVozStack(Stack):
                     "gemini-2.5-flash-native-audio-preview-12-2025",
                 ),
                 "GEMINI_TEXT_MODEL": cfg("GEMINI_TEXT_MODEL", "gemini-2.5-flash"),
+                "WOOCOMMERCE_WEBHOOK_URL": cfg("WOOCOMMERCE_WEBHOOK_URL"),
+                "WOOCOMMERCE_WEBHOOK_SECRET": cfg("WOOCOMMERCE_WEBHOOK_SECRET"),
+                "WOOCOMMERCE_API_TOKEN": cfg("WOOCOMMERCE_API_TOKEN"),
             },
         )
 
         cobros_table.grant_read_write_data(api_fn)
         citas_table.grant_read_write_data(api_fn)
+        tienda_cobros_table.grant_read_write_data(api_fn)
 
         http_api = apigwv2.HttpApi(
             self,
@@ -112,3 +143,4 @@ class CobraVozStack(Stack):
         CfnOutput(self, "WebhookUrl", value=f"{http_api.api_endpoint}/webhooks/pey")
         CfnOutput(self, "CobrosTableName", value=cobros_table.table_name)
         CfnOutput(self, "CitasTableName", value=citas_table.table_name)
+        CfnOutput(self, "TiendaCobrosTableName", value=tienda_cobros_table.table_name)

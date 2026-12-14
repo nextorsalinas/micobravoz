@@ -6,6 +6,7 @@ import base64
 import hashlib
 import hmac
 import json
+import zipfile
 from pathlib import Path
 
 import httpx
@@ -592,3 +593,298 @@ def test_cancel_cita_removes_from_indicators_and_cancels_pending_adelanto() -> N
 
     cobro_after = client.get(f"/api/cobros/{cobro_id}").json()
     assert cobro_after["estado"] == "cancelado"
+
+
+def test_woocommerce_checkout_qr_polling_and_webhook_relay(monkeypatch) -> None:
+    raw_key = b"woo_standard_webhooks_secret_32"
+    wh_secret = "whsec_" + base64.b64encode(raw_key).decode("ascii")
+    settings = Settings(
+        pey_api_key="sk_test_dummy",
+        pey_api_base_url="https://api.pey.mx",
+        pey_webhook_secret=wh_secret,
+        gemini_api_key="",
+        gemini_live_model="gemini-2.5-flash-native-audio-preview-12-2025",
+        gemini_text_model="gemini-2.5-flash",
+        aws_region="us-east-2",
+        dynamodb_cobros_table="",
+        dynamodb_citas_table="",
+        woocommerce_webhook_url="https://tienda.funifay.com/wp-json/cobravoz/v1/webhook",
+        woocommerce_webhook_secret="woo_secret_xyz",
+    )
+    app = create_app(
+        settings=settings,
+        repo=CobroRepository(settings, force_memory=True),
+        pey_client=PeyClient(settings, transport=_mock_pey_transport()),
+    )
+    client = TestClient(app)
+
+    captured: list[dict[str, object]] = []
+
+    async def _fake_post_woo_webhook(url: str, payload: dict[str, str], headers: dict[str, str]):
+        captured.append({"url": url, "json": payload, "headers": headers})
+        return httpx.Response(200, json={"ok": True})
+
+    monkeypatch.setattr("app.routes.webhooks._post_woo_webhook", _fake_post_woo_webhook)
+
+    created = client.post(
+        "/cobros",
+        json={"monto": 150.0, "concepto": "Pedido #12", "referencia": "WC-12-ABC123"},
+        headers={"X-Forwarded-Proto": "https", "X-Forwarded-Host": "api.ejemplo.aws"},
+    )
+    assert created.status_code == 200
+    body = created.json()
+    assert body["referencia"] == "WC-12-ABC123"
+    assert body["estado"] == "pendiente"
+    assert body["qr_url"] == "https://api.ejemplo.aws/cobros/WC-12-ABC123/qr.png"
+    assert body["qr_payload"].startswith("codi://pay?")
+
+    qr_img = client.get("/cobros/WC-12-ABC123/qr.png")
+    assert qr_img.status_code == 200
+    assert qr_img.headers["content-type"] == "image/png"
+    assert qr_img.content[:8] == b"\x89PNG\r\n\x1a\n"
+
+    estado_before = client.get("/cobros/WC-12-ABC123/estado")
+    assert estado_before.status_code == 200
+    assert estado_before.json()["estado"] == "pendiente"
+
+    raw_body = json.dumps(
+        {
+            "type": "codi.qr.payment_received",
+            "codiQrId": body["codi_qr_id"],
+            "transactionId": "01TXNWOO1",
+            "datePaid": 1790724818,
+        }
+    ).encode("utf-8")
+    wh_id = "msg_woo_001"
+    wh_ts = "1790724820"
+    sig_b64 = base64.b64encode(
+        hmac.new(raw_key, f"{wh_id}.{wh_ts}.".encode("utf-8") + raw_body, hashlib.sha256).digest()
+    ).decode("ascii")
+
+    wh_resp = client.post(
+        "/webhooks/pey",
+        content=raw_body,
+        headers={
+            "webhook-id": wh_id,
+            "webhook-timestamp": wh_ts,
+            "webhook-signature": f"v1,{sig_b64}",
+            "Content-Type": "application/json",
+        },
+    )
+    assert wh_resp.status_code == 200
+    assert wh_resp.json()["newly_paid"] is True
+
+    estado_after = client.get("/cobros/WC-12-ABC123/estado")
+    assert estado_after.status_code == 200
+    assert estado_after.json()["estado"] == "pagado"
+    assert estado_after.json()["transaction_id"] == "01TXNWOO1"
+
+    assert len(captured) == 1
+    assert captured[0]["url"] == "https://tienda.funifay.com/wp-json/cobravoz/v1/webhook"
+    assert captured[0]["json"]["referencia"] == "WC-12-ABC123"
+    assert captured[0]["json"]["estado"] == "pagado"
+    assert captured[0]["headers"]["X-Cobravoz-Secret"] == "woo_secret_xyz"
+
+
+def test_woocommerce_external_ref_idempotency_and_no_collision() -> None:
+    settings = _test_settings()
+    app = create_app(
+        settings=settings,
+        repo=CobroRepository(settings, force_memory=True),
+        pey_client=PeyClient(settings, transport=_mock_pey_transport()),
+    )
+    client = TestClient(app)
+
+    r1 = client.post(
+        "/cobros",
+        json={"monto": 100.0, "concepto": "Pedido #1", "referencia": "WC-1-AAA111"},
+    )
+    r1_dup = client.post(
+        "/cobros",
+        json={"monto": 100.0, "concepto": "Pedido #1", "referencia": "WC-1-AAA111"},
+    )
+    r2_new = client.post(
+        "/cobros",
+        json={"monto": 100.0, "concepto": "Pedido #1", "referencia": "WC-1-BBB222"},
+    )
+
+    assert r1.status_code == 200
+    assert r1_dup.status_code == 200
+    assert r2_new.status_code == 200
+    assert r1.json()["id"] == r1_dup.json()["id"]
+    assert r1.json()["codi_qr_id"] == r1_dup.json()["codi_qr_id"]
+    assert r2_new.json()["id"] != r1.json()["id"]
+    assert r2_new.json()["codi_qr_id"] != r1.json()["codi_qr_id"]
+
+
+def test_woocommerce_optional_bearer_token() -> None:
+    settings = Settings(
+        pey_api_key="sk_test_dummy",
+        pey_api_base_url="https://api.pey.mx",
+        pey_webhook_secret="whsec_tok",
+        gemini_api_key="",
+        gemini_live_model="gemini-2.5-flash-native-audio-preview-12-2025",
+        gemini_text_model="gemini-2.5-flash",
+        aws_region="us-east-2",
+        dynamodb_cobros_table="",
+        dynamodb_citas_table="",
+        woocommerce_api_token="secret-woo-bearer-123",
+    )
+    app = create_app(
+        settings=settings,
+        repo=CobroRepository(settings, force_memory=True),
+        pey_client=PeyClient(settings, transport=_mock_pey_transport()),
+    )
+    client = TestClient(app)
+
+    unauth = client.post(
+        "/cobros",
+        json={"monto": 50.0, "concepto": "Pedido #5", "referencia": "WC-5-TOK"},
+    )
+    assert unauth.status_code == 401
+
+    auth = client.post(
+        "/cobros",
+        json={"monto": 50.0, "concepto": "Pedido #5", "referencia": "WC-5-TOK"},
+        headers={"Authorization": "Bearer secret-woo-bearer-123"},
+    )
+    assert auth.status_code == 200
+
+    estado_unauth = client.get("/cobros/WC-5-TOK/estado")
+    assert estado_unauth.status_code == 401
+
+    estado_auth = client.get(
+        "/cobros/WC-5-TOK/estado",
+        headers={"Authorization": "Bearer secret-woo-bearer-123"},
+    )
+    assert estado_auth.status_code == 200
+
+
+def test_woocommerce_plugin_zip_package_contents() -> None:
+    zip_path = Path(__file__).resolve().parent.parent / "tienda.funifay.com" / "cobravoz-codi.zip"
+    assert zip_path.exists()
+    with zipfile.ZipFile(zip_path, "r") as zf:
+        names = set(zf.namelist())
+        assert {
+            "cobravoz-codi/cobravoz-codi.php",
+            "cobravoz-codi/assets/blocks.js",
+            "cobravoz-codi/assets/checkout-es.js",
+            "cobravoz-codi/assets/demo-direct.js",
+            "cobravoz-codi/README.md",
+        }.issubset(names)
+        php_src = zf.read("cobravoz-codi/cobravoz-codi.php").decode("utf-8")
+        assert "cart_checkout_blocks" in php_src
+        assert "custom_order_tables" in php_src
+        assert "meta_query" in php_src
+        assert "WC_Gateway_Cobravoz_Codi_Blocks" in php_src
+        assert "demo_prefill" in php_src
+        assert "woocommerce_checkout_get_value" in php_src
+        assert "cobravoz_demo_checkout" in php_src
+        assert "cobravoz_codi_dispatch_ajax_estado" in php_src
+        assert "cobravoz_codi_register_rest_webhook" in php_src
+        es_src = zf.read("cobravoz-codi/assets/checkout-es.js").decode("utf-8")
+        assert "Información de contacto" in es_src
+        assert "Realizar pedido" in es_src
+        assert "setBillingAddress" in es_src
+        assert "wc-block-components-address-card__edit" in es_src
+        direct_src = zf.read("cobravoz-codi/assets/demo-direct.js").decode("utf-8")
+        assert "cobravoz_demo_checkout" in direct_src
+
+
+def test_tienda_and_cobravoz_tables_are_isolated(monkeypatch) -> None:
+    raw_key = b"iso_standard_webhooks_secret_32_"
+    wh_secret = "whsec_" + base64.b64encode(raw_key).decode("ascii")
+    settings = Settings(
+        pey_api_key="sk_test_dummy",
+        pey_api_base_url="https://api.pey.mx",
+        pey_webhook_secret=wh_secret,
+        gemini_api_key="",
+        gemini_live_model="gemini-2.5-flash-native-audio-preview-12-2025",
+        gemini_text_model="gemini-2.5-flash",
+        aws_region="us-east-2",
+        dynamodb_cobros_table="",
+        dynamodb_citas_table="",
+        dynamodb_tienda_cobros_table="",
+        woocommerce_webhook_url="https://tienda.funifay.com/wp-json/cobravoz/v1/webhook",
+        woocommerce_webhook_secret="woo_secret_iso",
+    )
+    repo = CobroRepository(settings, force_memory=True)
+    app = create_app(
+        settings=settings,
+        repo=repo,
+        pey_client=PeyClient(settings, transport=_mock_pey_transport()),
+    )
+    client = TestClient(app)
+
+    relays: list[dict[str, object]] = []
+
+    async def _fake_post_woo_webhook(url: str, payload: dict[str, str], headers: dict[str, str]):
+        relays.append({"url": url, "json": payload, "headers": headers})
+        return httpx.Response(200, json={"ok": True})
+
+    monkeypatch.setattr("app.routes.webhooks._post_woo_webhook", _fake_post_woo_webhook)
+
+    def _signed_headers(raw_body: bytes, msg_id: str) -> dict[str, str]:
+        wh_ts = "1790724820"
+        sig_b64 = base64.b64encode(
+            hmac.new(raw_key, f"{msg_id}.{wh_ts}.".encode("utf-8") + raw_body, hashlib.sha256).digest()
+        ).decode("ascii")
+        return {
+            "webhook-id": msg_id,
+            "webhook-timestamp": wh_ts,
+            "webhook-signature": f"v1,{sig_b64}",
+            "Content-Type": "application/json",
+        }
+
+    # 1. Store order created via POST /cobros stays out of CobraVoz endpoints
+    woo_resp = client.post(
+        "/cobros",
+        json={"monto": 0.01, "concepto": "Pedido #99", "referencia": "WC-99-ISO"},
+    )
+    assert woo_resp.status_code == 200
+    woo_qr_id = woo_resp.json()["codi_qr_id"]
+
+    assert client.get("/api/cobros").json() == []
+    resumen_before = client.get("/api/resumen-dia").json()
+    assert resumen_before["conteo_pendientes"] == 0
+    assert resumen_before["conteo_pagados"] == 0
+
+    # 2. Paying store QR hits source=="tienda", relays to WooCommerce, keeps CobraVoz summary untouched
+    woo_wh_body = json.dumps(
+        {
+            "type": "codi.qr.payment_received",
+            "codiQrId": woo_qr_id,
+            "transactionId": "TXN-TIENDA-1",
+            "datePaid": 1790724825,
+        }
+    ).encode("utf-8")
+    wh_tienda = client.post("/webhooks/pey", content=woo_wh_body, headers=_signed_headers(woo_wh_body, "msg_iso_1"))
+    assert wh_tienda.status_code == 200
+    assert wh_tienda.json()["source"] == "tienda"
+    assert wh_tienda.json()["newly_paid"] is True
+    assert client.get("/cobros/WC-99-ISO/estado").json()["estado"] == "pagado"
+    assert client.get("/api/resumen-dia").json()["conteo_pagados"] == 0
+    assert len(relays) == 1
+
+    # 3. CobraVoz charge created & paid hits source=="cobravoz", updates salon summary, no WooCommerce relay
+    salon_resp = client.post("/api/cobros/texto", json={"text": "Cobra $250 a Sofía por corte"})
+    assert salon_resp.status_code == 200
+    salon_qr_id = salon_resp.json()["codi_qr_id"]
+
+    salon_wh_body = json.dumps(
+        {
+            "type": "codi.qr.payment_received",
+            "codiQrId": salon_qr_id,
+            "transactionId": "TXN-SALON-1",
+            "datePaid": 1790724830,
+        }
+    ).encode("utf-8")
+    wh_salon = client.post("/webhooks/pey", content=salon_wh_body, headers=_signed_headers(salon_wh_body, "msg_iso_2"))
+    assert wh_salon.status_code == 200
+    assert wh_salon.json()["source"] == "cobravoz"
+    assert wh_salon.json()["newly_paid"] is True
+
+    resumen_after = client.get("/api/resumen-dia").json()
+    assert resumen_after["conteo_pagados"] == 1
+    assert resumen_after["total_pagado"] == 250.0
+    assert len(relays) == 1

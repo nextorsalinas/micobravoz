@@ -51,6 +51,7 @@ class CobroCreate(BaseModel):
     cita_id: Optional[str] = Field(default=None, max_length=80)
     expiration: int = Field(default=600, ge=0)
     num_ref: Optional[str] = Field(default=None, max_length=7)
+    external_ref: Optional[str] = Field(default=None, max_length=80)
 
     @field_validator("tipo", mode="before")
     @classmethod
@@ -111,6 +112,7 @@ class CobroRecord(BaseModel):
     id: str
     codi_qr_id: str
     num_ref: str
+    external_ref: Optional[str] = None
     amount: float
     concept: str
     cliente: str
@@ -209,3 +211,35 @@ class ResumenDia(BaseModel):
     conteo_adelantos: int
     conteo_citas: int = 0
     por_categoria: list[CategoriaResumen]
+
+
+class WooCobroCreate(BaseModel):
+    """WooCommerce gateway payload to create a CoDi QR charge."""
+
+    monto: float = Field(..., gt=0)
+    concepto: str = Field(..., min_length=1, max_length=120)
+    referencia: str = Field(..., min_length=1, max_length=80)
+    cliente: Optional[str] = Field(default=None, max_length=80)
+    expiration: int = Field(default=600, ge=0)
+
+
+class WooCobroResponse(BaseModel):
+    """Response returned to the WooCommerce payment gateway."""
+
+    id: str
+    referencia: str
+    codi_qr_id: str
+    num_ref: str
+    estado: ChargeStatus
+    qr_url: str
+    qr_payload: Optional[str] = None
+
+
+class WooCobroEstado(BaseModel):
+    """Charge status payload polled by WooCommerce thank-you page."""
+
+    referencia: str
+    estado: ChargeStatus
+    codi_qr_id: str
+    transaction_id: Optional[str] = None
+    paid_at: Optional[str] = None

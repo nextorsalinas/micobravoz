@@ -34,9 +34,13 @@ class Settings:
     aws_region: str = "us-east-2"
     dynamodb_cobros_table: str = ""
     dynamodb_citas_table: str = ""
+    dynamodb_tienda_cobros_table: str = ""
     max_charge_amount: float = 2000.0
     rate_limit_per_minute: int = 15
     dedup_window_seconds: int = 30
+    woocommerce_webhook_url: str = ""
+    woocommerce_webhook_secret: str = ""
+    woocommerce_api_token: str = ""
 
     @property
     def gemini_configured(self) -> bool:
@@ -66,7 +70,11 @@ def get_settings() -> Settings:
         aws_region=os.getenv("AWS_REGION", "us-east-2").strip() or "us-east-2",
         dynamodb_cobros_table=os.getenv("DYNAMODB_COBROS_TABLE", "").strip(),
         dynamodb_citas_table=os.getenv("DYNAMODB_CITAS_TABLE", "").strip(),
+        dynamodb_tienda_cobros_table=os.getenv("DYNAMODB_TIENDA_COBROS_TABLE", "").strip(),
         max_charge_amount=float(os.getenv("MAX_CHARGE_AMOUNT", "2000").strip() or "2000"),
         rate_limit_per_minute=int(os.getenv("RATE_LIMIT_PER_MINUTE", "15").strip() or "15"),
         dedup_window_seconds=int(os.getenv("DEDUP_WINDOW_SECONDS", "30").strip() or "30"),
+        woocommerce_webhook_url=os.getenv("WOOCOMMERCE_WEBHOOK_URL", "").strip(),
+        woocommerce_webhook_secret=os.getenv("WOOCOMMERCE_WEBHOOK_SECRET", "").strip(),
+        woocommerce_api_token=os.getenv("WOOCOMMERCE_API_TOKEN", "").strip(),
     )

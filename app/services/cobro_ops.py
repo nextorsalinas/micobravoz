@@ -26,17 +26,22 @@ async def execute_create_cobro(
     validated_amount = validate_amount(payload.amount, resolved.max_charge_amount)
     categoria = payload.categoria or classify_category(payload.concept)
 
-    duplicate = find_recent_duplicate_pending(
-        repo=repo,
-        amount=validated_amount,
-        cliente=payload.cliente,
-        concept=payload.concept,
-        tipo=payload.tipo,
-        window_seconds=resolved.dedup_window_seconds,
-    )
-    if duplicate is not None:
-        await hub.broadcast_ui("cobro_created", duplicate.model_dump())
-        return duplicate
+    if payload.external_ref:
+        existing = repo.find_by_external_ref(payload.external_ref)
+        if existing is not None:
+            return existing
+    else:
+        duplicate = find_recent_duplicate_pending(
+            repo=repo,
+            amount=validated_amount,
+            cliente=payload.cliente,
+            concept=payload.concept,
+            tipo=payload.tipo,
+            window_seconds=resolved.dedup_window_seconds,
+        )
+        if duplicate is not None:
+            await hub.broadcast_ui("cobro_created", duplicate.model_dump())
+            return duplicate
 
     qr_result = await pey_client.create_codi_qr(
         amount=validated_amount,
@@ -48,6 +53,7 @@ async def execute_create_cobro(
         id=str(uuid.uuid4()),
         codi_qr_id=qr_result.codi_qr_id,
         num_ref=qr_result.num_ref,
+        external_ref=payload.external_ref,
         amount=validated_amount,
         concept=payload.concept,
         cliente=payload.cliente,
@@ -61,7 +67,9 @@ async def execute_create_cobro(
         qr_raw=qr_result.qr_raw,
         created_at=utc_now_iso(),
     )
-    repo.create_cobro(record)
+    repo.create_tienda_cobro(record) if payload.external_ref else repo.create_cobro(record)
+    if payload.external_ref:
+        return record
 
     resumen = repo.get_resumen_dia()
     await hub.broadcast_ui("cobro_created", record.model_dump())

@@ -21,6 +21,7 @@ from app.models import (
 logger = logging.getLogger(__name__)
 ACTIVE_CITA_STATUSES = {"agendada", "pendiente_adelanto", "confirmada"}
 CODI_QR_INDEX = "codi_qr_id-index"
+EXTERNAL_REF_INDEX = "external_ref-index"
 MX_TZ = timezone(timedelta(hours=-6))
 
 
@@ -51,7 +52,7 @@ def _to_dynamo(value: Any) -> Any:
     if isinstance(value, dict):
         result: dict[str, Any] = {}
         for k, v in value.items():
-            if k == "codi_qr_id" and (v is None or v == ""):
+            if k in {"codi_qr_id", "external_ref"} and (v is None or v == ""):
                 continue
             result[k] = _to_dynamo(v)
         return result
@@ -79,27 +80,34 @@ class CobroRepository:
     def __init__(self, settings: Settings, force_memory: bool = False) -> None:
         self._cobros_table_name = settings.dynamodb_cobros_table
         self._citas_table_name = settings.dynamodb_citas_table
+        self._tienda_cobros_table_name = settings.dynamodb_tienda_cobros_table
         self._lock = Lock()
         self._memory: dict[str, CobroRecord] = {}
         self._memory_citas: dict[str, CitaRecord] = {}
+        self._memory_tienda: dict[str, CobroRecord] = {}
         self._cobros_table: Any = None
         self._citas_table: Any = None
+        self._tienda_cobros_table: Any = None
         self.backend_name = "memory"
 
-        if not force_memory and self._cobros_table_name:
+        if not force_memory and (self._cobros_table_name or self._tienda_cobros_table_name):
             try:
                 import boto3  # type: ignore
 
                 dynamodb = boto3.resource("dynamodb", region_name=settings.aws_region)
-                self._cobros_table = dynamodb.Table(self._cobros_table_name)
+                if self._cobros_table_name:
+                    self._cobros_table = dynamodb.Table(self._cobros_table_name)
                 if self._citas_table_name:
                     self._citas_table = dynamodb.Table(self._citas_table_name)
+                if self._tienda_cobros_table_name:
+                    self._tienda_cobros_table = dynamodb.Table(self._tienda_cobros_table_name)
                 self.backend_name = "dynamodb"
                 logger.info(
-                    "CobroRepository initialized with DynamoDB region=%s cobros=%s citas=%s",
+                    "CobroRepository initialized with DynamoDB region=%s cobros=%s citas=%s tienda=%s",
                     settings.aws_region,
                     self._cobros_table_name,
                     self._citas_table_name,
+                    self._tienda_cobros_table_name,
                 )
             except Exception as exc:
                 logger.warning(
@@ -111,6 +119,7 @@ class CobroRepository:
         logger.warning("DynamoDB %s failed (%s); falling back to memory.", action, exc)
         self._cobros_table = None
         self._citas_table = None
+        self._tienda_cobros_table = None
         self.backend_name = "memory"
 
     # ------------------------------------------------------------------
@@ -171,18 +180,153 @@ class CobroRepository:
                     return item
         return None
 
+    def find_by_external_ref(self, external_ref: str) -> Optional[CobroRecord]:
+        """Look up a WooCommerce store charge by its external reference."""
+        if not external_ref:
+            return None
+        if self._tienda_cobros_table is not None:
+            try:
+                from boto3.dynamodb.conditions import Key  # type: ignore
+
+                resp = self._tienda_cobros_table.query(
+                    IndexName=EXTERNAL_REF_INDEX,
+                    KeyConditionExpression=Key("external_ref").eq(external_ref),
+                    Limit=1,
+                )
+                items = resp.get("Items", [])
+                if items:
+                    return CobroRecord.model_validate(_from_dynamo(items[0]))
+                return None
+            except Exception as exc:
+                self._fallback_to_memory("query tienda external_ref", exc)
+
+        with self._lock:
+            for item in self._memory_tienda.values():
+                if item.external_ref == external_ref:
+                    return item
+        return None
+
+    # ------------------------------------------------------------------
+    # Tienda (WooCommerce) isolated charges
+    # ------------------------------------------------------------------
+
+    def create_tienda_cobro(self, record: CobroRecord) -> CobroRecord:
+        """Store a WooCommerce charge record in the dedicated store table."""
+        if self._tienda_cobros_table is not None:
+            try:
+                self._tienda_cobros_table.put_item(Item=_to_dynamo(record.model_dump()))
+                return record
+            except Exception as exc:
+                self._fallback_to_memory("write tienda cobro", exc)
+
+        with self._lock:
+            self._memory_tienda[record.id] = record
+        return record
+
+    def get_tienda_cobro(self, cobro_id: str) -> Optional[CobroRecord]:
+        """Retrieve a WooCommerce store charge by its internal ID."""
+        if self._tienda_cobros_table is not None:
+            try:
+                resp = self._tienda_cobros_table.get_item(Key={"id": cobro_id})
+                item = resp.get("Item")
+                if item:
+                    return CobroRecord.model_validate(_from_dynamo(item))
+                return None
+            except Exception as exc:
+                self._fallback_to_memory("read tienda cobro", exc)
+
+        with self._lock:
+            return self._memory_tienda.get(cobro_id)
+
+    def find_tienda_by_codi_qr_id(self, codi_qr_id: str) -> Optional[CobroRecord]:
+        """Look up a WooCommerce store charge by Pey's codiQrId."""
+        if not codi_qr_id:
+            return None
+        if self._tienda_cobros_table is not None:
+            try:
+                from boto3.dynamodb.conditions import Key  # type: ignore
+
+                resp = self._tienda_cobros_table.query(
+                    IndexName=CODI_QR_INDEX,
+                    KeyConditionExpression=Key("codi_qr_id").eq(codi_qr_id),
+                    Limit=1,
+                )
+                items = resp.get("Items", [])
+                if items:
+                    return CobroRecord.model_validate(_from_dynamo(items[0]))
+                return None
+            except Exception as exc:
+                self._fallback_to_memory("query tienda cobro", exc)
+
+        with self._lock:
+            for item in self._memory_tienda.values():
+                if item.codi_qr_id == codi_qr_id:
+                    return item
+        return None
+
+    def update_tienda_status(
+        self,
+        cobro_id: str,
+        estado: ChargeStatus,
+        transaction_id: Optional[str] = None,
+        paid_at: Optional[str] = None,
+    ) -> Optional[CobroRecord]:
+        """Update status and payment metadata of an existing WooCommerce store charge."""
+        current = self.get_tienda_cobro(cobro_id)
+        if current is None:
+            return None
+
+        updated = current.model_copy(
+            update={
+                "estado": estado,
+                "transaction_id": transaction_id or current.transaction_id,
+                "paid_at": paid_at or current.paid_at,
+            }
+        )
+        if self._tienda_cobros_table is not None:
+            try:
+                self._tienda_cobros_table.put_item(Item=_to_dynamo(updated.model_dump()))
+                return updated
+            except Exception as exc:
+                self._fallback_to_memory("update tienda cobro", exc)
+
+        with self._lock:
+            self._memory_tienda[cobro_id] = updated
+        return updated
+
+    def mark_tienda_paid_by_qr_id(
+        self,
+        codi_qr_id: str,
+        transaction_id: str,
+        paid_at: str,
+    ) -> tuple[Optional[CobroRecord], bool]:
+        """Idempotently mark a WooCommerce store charge as paid by its codiQrId."""
+        existing = self.find_tienda_by_codi_qr_id(codi_qr_id)
+        if existing is None:
+            return None, False
+        if existing.estado == "pagado":
+            return existing, False
+        updated = self.update_tienda_status(
+            existing.id,
+            estado="pagado",
+            transaction_id=transaction_id,
+            paid_at=paid_at,
+        )
+        return updated, True
+
     def list_today(
         self,
         categoria: Optional[str] = None,
         estado: Optional[str] = None,
     ) -> list[CobroRecord]:
-        """List charges created today, sorted newest first."""
+        """List CobraVoz salon charges created today, sorted newest first."""
         today = _today_prefix()
         items = self._list_all_raw()
         filtered = [
             item
             for item in items
-            if _is_same_mx_day(item.created_at, today)
+            if not item.external_ref
+            and _is_same_mx_day(item.created_at, today)
             and (categoria is None or item.categoria == categoria)
             and (estado is None or item.estado == estado)
         ]
