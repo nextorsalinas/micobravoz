@@ -111,7 +111,7 @@ def test_health_and_index_html() -> None:
     assert "POR VOZ" in page.text
     assert "24/7 Activo" in page.text
     assert "hero-examples" in page.text
-    assert "salon-pulse" in page.text
+    assert "salon-pulse" not in page.text
     assert "hero-demo-btn" not in page.text
     assert "hero-cta-demo-btn" not in page.text
     assert "hero-salon-badge" not in page.text

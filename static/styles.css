@@ -1276,6 +1276,7 @@ html, body {
 }
 
 .voice-pill-btn {
+  margin-top: 22px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
