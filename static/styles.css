@@ -300,9 +300,10 @@ html, body {
   height: 40px;
   padding: 0 22px;
   border-radius: 12px;
-  border: 1.5px solid rgba(255, 255, 255, 0.72);
-  background: rgba(255, 255, 255, 0.16);
-  color: var(--white);
+  border: 1.5px solid var(--white);
+  background: var(--white);
+  color: #0077b6;
+  box-shadow: 0 6px 18px rgba(15, 23, 42, 0.16);
   font-family: var(--font-sans);
   font-size: 0.9rem;
   font-weight: 700;
@@ -310,11 +311,14 @@ html, body {
   align-items: center;
   gap: 8px;
   cursor: pointer;
-  transition: background 0.15s ease, transform 0.12s ease;
+  transition: background 0.15s ease, color 0.15s ease, box-shadow 0.15s ease, transform 0.12s ease;
 }
 
 .hero-cta-btn:hover {
-  background: rgba(255, 255, 255, 0.26);
+  background: #f0f9ff;
+  color: #0369a1;
+  box-shadow: 0 8px 22px rgba(15, 23, 42, 0.22);
+  transform: translateY(-1px);
 }
 
 .hero-cta-btn:active {
