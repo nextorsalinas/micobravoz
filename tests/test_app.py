@@ -452,6 +452,8 @@ def test_voice_js_uses_ephemeral_token_endpoint() -> None:
     assert "listo, el qr ya está en pantalla" in SYSTEM_INSTRUCTION.lower()
     assert "moneda nacional" in SYSTEM_INSTRUCTION.lower()
     assert 'currency: "MXN"' not in app_content
+    assert "state.cobros" not in app_content
+    assert "state.movimientos" in app_content
 
 
 def test_list_today_uses_cdmx_timezone(monkeypatch) -> None:

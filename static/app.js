@@ -320,57 +320,37 @@
       .replace(/\s+/g, " ");
   }
 
-  function renderCitasList() {
-    const container = els.viewCitasList;
-    if (!container) return;
-    container.innerHTML = "";
-
-    const items =
-      state.citaFilter === "todas"
-        ? state.citas.filter((c) => c.estado !== "cancelada")
-        : state.citaFilter === "agendada"
-          ? state.citas.filter((c) => c.estado === "agendada" || c.estado === "pendiente_adelanto")
-          : state.citas.filter((c) => c.estado === state.citaFilter);
-
-    if (items.length === 0) {
-      container.appendChild(
-        createEmptyStateItem("Sin citas ni reservas registradas todavía.", "Agendar en CobraVoz →")
-      );
-      return;
-    }
-
+  function computePaidCitasMap() {
+    const movimientos = state.movimientos || [];
+    const activeCitas = (state.citas || []).filter((c) => c.estado !== "cancelada");
     const usedPaidCobroIds = new Set();
-    items.forEach((c) => {
+    const paidByCitaId = new Map();
+
+    activeCitas.forEach((c) => {
       if (c.cobro_id) usedPaidCobroIds.add(c.cobro_id);
     });
 
-    items.forEach((cita) => {
-      const li = document.createElement("li");
-      li.className = `movement-item cita-card cita-state-${cita.estado}`;
-      let badge = citaStatusBadge(cita);
-
-      const left = document.createElement("div");
-      left.innerHTML = `
-        <div class="movement-title">${cita.servicio} · ${cita.cliente}</div>
-        <div class="movement-sub"><span class="cita-time">${cita.fecha_hora}</span> · ${cita.categoria}</div>
-      `;
-
+    activeCitas.forEach((cita) => {
       let paidAmount = 0;
       if (cita.adelanto_pagado && Number(cita.adelanto_monto) > 0) {
         paidAmount = Number(cita.adelanto_monto);
       } else {
         const linkedPaidCobro = cita.cobro_id
-          ? (state.cobros || []).find((m) => m.id === cita.cobro_id && m.estado === "pagado")
+          ? movimientos.find((m) => m.id === cita.cobro_id && m.estado === "pagado")
           : null;
         if (linkedPaidCobro) {
           paidAmount = Number(linkedPaidCobro.amount);
           usedPaidCobroIds.add(linkedPaidCobro.id);
-        } else if (cita.estado === "agendada" || cita.estado === "pendiente_adelanto" || cita.estado === "confirmada") {
+        } else if (
+          cita.estado === "agendada" ||
+          cita.estado === "pendiente_adelanto" ||
+          cita.estado === "confirmada"
+        ) {
           const targetClient = normalizeName(cita.cliente);
           const citaTs = Date.parse(cita.created_at || "") || 0;
           let bestCobro = null;
           let bestDiff = Infinity;
-          (state.cobros || []).forEach((m) => {
+          movimientos.forEach((m) => {
             if (
               m.estado !== "pagado" ||
               m.tipo !== "adelanto" ||
@@ -393,11 +373,58 @@
           }
         }
       }
-
-      if (paidAmount > 0 && (cita.estado === "agendada" || cita.estado === "pendiente_adelanto")) {
-        badge = { cls: "status-pagado", label: "Confirmada" };
+      if (paidAmount > 0) {
+        paidByCitaId.set(cita.id, paidAmount);
       }
+    });
 
+    return paidByCitaId;
+  }
+
+  function effectiveCitaEstado(cita, paidByCitaId) {
+    const paidAmount = paidByCitaId.get(cita.id) || 0;
+    if (paidAmount > 0 && (cita.estado === "agendada" || cita.estado === "pendiente_adelanto")) {
+      return "confirmada";
+    }
+    return cita.estado;
+  }
+
+  function renderCitasList() {
+    const container = els.viewCitasList;
+    if (!container) return;
+    container.innerHTML = "";
+
+    const paidByCitaId = computePaidCitasMap();
+    const items = (state.citas || []).filter((c) => {
+      if (c.estado === "cancelada") return false;
+      const effEstado = effectiveCitaEstado(c, paidByCitaId);
+      if (state.citaFilter === "todas") return true;
+      if (state.citaFilter === "agendada") {
+        return effEstado === "agendada" || effEstado === "pendiente_adelanto";
+      }
+      return effEstado === state.citaFilter;
+    });
+
+    if (items.length === 0) {
+      container.appendChild(
+        createEmptyStateItem("Sin citas ni reservas registradas todavía.", "Agendar en CobraVoz →")
+      );
+      return;
+    }
+
+    items.forEach((cita) => {
+      const effEstado = effectiveCitaEstado(cita, paidByCitaId);
+      const li = document.createElement("li");
+      li.className = `movement-item cita-card cita-state-${effEstado}`;
+      const badge = citaStatusBadge({ ...cita, estado: effEstado });
+
+      const left = document.createElement("div");
+      left.innerHTML = `
+        <div class="movement-title">${cita.servicio} · ${cita.cliente}</div>
+        <div class="movement-sub"><span class="cita-time">${cita.fecha_hora}</span> · ${cita.categoria}</div>
+      `;
+
+      const paidAmount = paidByCitaId.get(cita.id) || 0;
       const paidHtml =
         paidAmount > 0
           ? `<div class="movement-title mono cita-paid-amount">Pagó ${formatMoney(paidAmount)}</div>`
@@ -410,8 +437,8 @@
       const actions = document.createElement("div");
       actions.className = "cita-actions";
 
-      if (cita.estado !== "completada" && cita.estado !== "cancelada") {
-        if (cita.estado !== "confirmada") {
+      if (effEstado !== "completada" && effEstado !== "cancelada") {
+        if (effEstado !== "confirmada") {
           const confirmBtn = document.createElement("button");
           confirmBtn.type = "button";
           confirmBtn.className = "mini-btn mini-btn-brand";
