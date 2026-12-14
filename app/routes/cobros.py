@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Optional
+from typing import Literal, Optional
 
 from fastapi import APIRouter, HTTPException, Query, Request
 
@@ -160,9 +160,12 @@ async def list_cobros(
     request: Request,
     categoria: Optional[str] = Query(default=None),
     estado: Optional[str] = Query(default=None),
+    periodo: Literal["dia", "semana", "mes"] = Query(default="dia"),
 ) -> list[CobroRecord]:
-    """List today's charges with optional category or status filter."""
-    return request.app.state.repo.list_today(categoria=categoria, estado=estado)
+    """List charges in the selected period with optional category or status filter."""
+    return request.app.state.repo.list_today(
+        categoria=categoria, estado=estado, periodo=periodo
+    )
 
 
 @router.get("/cobros/{cobro_id}", response_model=CobroRecord)
@@ -175,9 +178,12 @@ async def get_cobro(cobro_id: str, request: Request) -> CobroRecord:
 
 
 @router.get("/resumen-dia", response_model=ResumenDia)
-async def get_resumen_dia(request: Request) -> ResumenDia:
-    """Return today's aggregated totals and category breakdown."""
-    return request.app.state.repo.get_resumen_dia()
+async def get_resumen_dia(
+    request: Request,
+    periodo: Literal["dia", "semana", "mes"] = Query(default="dia"),
+) -> ResumenDia:
+    """Return aggregated totals and category breakdown for dia, semana, or mes."""
+    return request.app.state.repo.get_resumen_dia(periodo=periodo)
 
 
 @router.post("/cobros/{cobro_id}/cancelar", response_model=CobroRecord)

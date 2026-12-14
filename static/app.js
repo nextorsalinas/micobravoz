@@ -9,6 +9,7 @@
     movimientos: [],
     citas: [],
     selectedCategory: null,
+    ingresosPeriodo: "dia",
     citaFilter: "todas",
     pendientesTab: "por_cobrar",
     countdownTimer: null,
@@ -88,6 +89,7 @@
     citaOkEstado: document.getElementById("cita-ok-estado"),
     goCitasBtn: document.getElementById("go-citas-btn"),
     doneCitaBtn: document.getElementById("done-cita-btn"),
+    ingresosTitle: document.getElementById("ingresos-title"),
     ingresosDate: document.getElementById("ingresos-date"),
     kpiPagado: document.getElementById("kpi-pagado"),
     kpiPendiente: document.getElementById("kpi-pendiente"),
@@ -485,6 +487,14 @@
     const r = state.resumen;
     if (!r) return;
 
+    if (els.ingresosTitle) {
+      const titles = {
+        dia: "Ingresos de hoy",
+        semana: "Ingresos (7 días)",
+        mes: "Ingresos del mes",
+      };
+      els.ingresosTitle.textContent = titles[state.ingresosPeriodo] || "Ingresos de hoy";
+    }
     els.ingresosDate.textContent = r.fecha;
     els.kpiPagado.textContent = formatMoney(r.total_pagado);
     els.kpiPendiente.textContent = formatMoney(r.total_pendiente);
@@ -536,8 +546,9 @@
   }
 
   async function refreshData() {
+    const periodo = encodeURIComponent(state.ingresosPeriodo || "dia");
     const [resumenResp, listResp, citasResp] = await Promise.all([
-      fetch("/api/resumen-dia"),
+      fetch(`/api/resumen-dia?periodo=${periodo}`),
       fetch("/api/cobros"),
       fetch("/api/citas"),
     ]);
@@ -732,6 +743,18 @@
       if (view === "cobravoz") {
         showHarnessState("ready");
       }
+    });
+  });
+
+  document.querySelectorAll("#ingresos-filters .filter-pill").forEach((pill) => {
+    pill.addEventListener("click", async () => {
+      const nextPeriodo = pill.getAttribute("data-periodo") || "dia";
+      if (nextPeriodo === state.ingresosPeriodo) return;
+      state.ingresosPeriodo = nextPeriodo;
+      document
+        .querySelectorAll("#ingresos-filters .filter-pill")
+        .forEach((p) => p.classList.toggle("active", p === pill));
+      await refreshData();
     });
   });
 

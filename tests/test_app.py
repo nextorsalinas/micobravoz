@@ -970,3 +970,49 @@ def test_adelanto_cobro_auto_links_recent_cita_and_confirms_on_webhook() -> None
     assert citas_after[0]["estado"] == "confirmada"
     assert citas_after[0]["adelanto_pagado"] is True
     assert citas_after[0]["adelanto_monto"] == 0.5
+
+
+def test_resumen_dia_supports_dia_semana_mes_periods(monkeypatch) -> None:
+    settings = _test_settings()
+    repo = CobroRepository(settings, force_memory=True)
+    monkeypatch.setattr("app.services.db._today_prefix", lambda: "2026-12-14")
+
+    samples = [
+        ("c-hoy", "qr-p1", 100.0, "2026-12-14T18:00:00+00:00"),
+        ("c-sem", "qr-p2", 200.0, "2026-12-11T18:00:00+00:00"),
+        ("c-mes", "qr-p3", 300.0, "2026-12-04T18:00:00+00:00"),
+        ("c-nov", "qr-p4", 500.0, "2026-11-28T18:00:00+00:00"),
+    ]
+    for cid, qrid, amt, ts in samples:
+        repo.create_cobro(
+            CobroRecord(
+                id=cid,
+                codi_qr_id=qrid,
+                num_ref="12345",
+                amount=amt,
+                concept="Servicio",
+                cliente="Ana",
+                categoria="Cortes",
+                tipo="servicio",
+                estado="pagado",
+                created_at=ts,
+            )
+        )
+
+    app = create_app(
+        settings=settings,
+        repo=repo,
+        pey_client=PeyClient(settings, transport=_mock_pey_transport()),
+    )
+    client = TestClient(app)
+
+    r_dia = client.get("/api/resumen-dia?periodo=dia").json()
+    r_sem = client.get("/api/resumen-dia?periodo=semana").json()
+    r_mes = client.get("/api/resumen-dia?periodo=mes").json()
+
+    assert r_dia["total_pagado"] == 100.0
+    assert r_dia["fecha"] == "2026-12-14"
+    assert r_sem["total_pagado"] == 300.0
+    assert "7 días" in r_sem["fecha"]
+    assert r_mes["total_pagado"] == 600.0
+    assert r_mes["fecha"] == "Diciembre 2026"

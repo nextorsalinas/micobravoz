@@ -6,7 +6,7 @@ import logging
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from threading import Lock
-from typing import Any, Optional
+from typing import Any, Literal, Optional
 
 from app.config import CATEGORIES, Settings
 from app.models import (
@@ -23,6 +23,22 @@ ACTIVE_CITA_STATUSES = {"agendada", "pendiente_adelanto", "confirmada"}
 CODI_QR_INDEX = "codi_qr_id-index"
 EXTERNAL_REF_INDEX = "external_ref-index"
 MX_TZ = timezone(timedelta(hours=-6))
+PeriodType = Literal["dia", "semana", "mes"]
+_MESES_ES = (
+    "",
+    "Enero",
+    "Febrero",
+    "Marzo",
+    "Abril",
+    "Mayo",
+    "Junio",
+    "Julio",
+    "Agosto",
+    "Septiembre",
+    "Octubre",
+    "Noviembre",
+    "Diciembre",
+)
 
 
 def _today_prefix() -> str:
@@ -31,13 +47,42 @@ def _today_prefix() -> str:
 
 def _is_same_mx_day(created_at: str, today_mx: str) -> bool:
     """Return True when an ISO-8601 timestamp falls on today_mx in Mexico City (UTC-6)."""
+    return _in_mx_period(created_at, today_mx, "dia")
+
+
+def _in_mx_period(created_at: str, today_mx: str, periodo: PeriodType = "dia") -> bool:
+    """Return True when created_at falls within the requested MX calendar period."""
     try:
+        today_date = datetime.strptime(today_mx, "%Y-%m-%d").date()
         dt = datetime.fromisoformat(created_at)
         if dt.tzinfo is None:
             dt = dt.replace(tzinfo=timezone.utc)
-        return dt.astimezone(MX_TZ).strftime("%Y-%m-%d") == today_mx
+        item_date = dt.astimezone(MX_TZ).date()
+        if periodo == "semana":
+            return (today_date - timedelta(days=6)) <= item_date <= today_date
+        if periodo == "mes":
+            return item_date.year == today_date.year and item_date.month == today_date.month
+        return item_date == today_date
     except ValueError:
+        if periodo == "mes":
+            return created_at.startswith(today_mx[:7])
         return created_at.startswith(today_mx)
+
+
+def _period_label(today_mx: str, periodo: PeriodType = "dia") -> str:
+    """Format a human-readable Spanish label for the selected summary period."""
+    if periodo == "dia":
+        return today_mx
+    try:
+        today_date = datetime.strptime(today_mx, "%Y-%m-%d").date()
+        if periodo == "semana":
+            start = (today_date - timedelta(days=6)).strftime("%Y-%m-%d")
+            return f"Últimos 7 días ({start} a {today_mx})"
+        if periodo == "mes":
+            return f"{_MESES_ES[today_date.month]} {today_date.year}"
+    except ValueError:
+        pass
+    return today_mx
 
 
 def utc_now_iso() -> str:
@@ -318,15 +363,16 @@ class CobroRepository:
         self,
         categoria: Optional[str] = None,
         estado: Optional[str] = None,
+        periodo: PeriodType = "dia",
     ) -> list[CobroRecord]:
-        """List CobraVoz salon charges created today, sorted newest first."""
+        """List CobraVoz salon charges created in the requested MX period, newest first."""
         today = _today_prefix()
         items = self._list_all_raw()
         filtered = [
             item
             for item in items
             if not item.external_ref
-            and _is_same_mx_day(item.created_at, today)
+            and _in_mx_period(item.created_at, today, periodo)
             and (categoria is None or item.categoria == categoria)
             and (estado is None or item.estado == estado)
         ]
@@ -526,12 +572,13 @@ class CobroRepository:
     # Aggregation
     # ------------------------------------------------------------------
 
-    def get_resumen_dia(self) -> ResumenDia:
-        """Compute daily totals, category breakdown, and active counts."""
-        today_records = self.list_today()
-        pagados = [r for r in today_records if r.estado == "pagado"]
-        pendientes = [r for r in today_records if r.estado == "pendiente"]
-        adelantos = [r for r in today_records if r.tipo == "adelanto" and r.estado != "cancelado"]
+    def get_resumen_dia(self, periodo: PeriodType = "dia") -> ResumenDia:
+        """Compute period totals, category breakdown, and active counts."""
+        today = _today_prefix()
+        period_records = self.list_today(periodo=periodo)
+        pagados = [r for r in period_records if r.estado == "pagado"]
+        pendientes = [r for r in period_records if r.estado == "pendiente"]
+        adelantos = [r for r in period_records if r.tipo == "adelanto" and r.estado != "cancelado"]
         citas_activas = [c for c in self.list_citas() if c.estado in ACTIVE_CITA_STATUSES]
 
         total_pagado = round(sum(r.amount for r in pagados), 2)
@@ -559,7 +606,7 @@ class CobroRepository:
             )
 
         return ResumenDia(
-            fecha=_today_prefix(),
+            fecha=_period_label(today, periodo),
             total_pagado=total_pagado,
             total_pendiente=total_pendiente,
             conteo_pagados=len(pagados),

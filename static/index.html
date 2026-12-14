@@ -379,9 +379,15 @@
         <section id="view-ingresos" class="view view-panel hidden">
           <div class="panel-head">
             <div>
-              <h2>Ingresos de hoy</h2>
+              <h2 id="ingresos-title">Ingresos de hoy</h2>
               <p id="ingresos-date" class="panel-sub">Resumen en tiempo real</p>
             </div>
+          </div>
+
+          <div id="ingresos-filters" class="filter-pills">
+            <button type="button" class="filter-pill active" data-periodo="dia">Hoy</button>
+            <button type="button" class="filter-pill" data-periodo="semana">7 días</button>
+            <button type="button" class="filter-pill" data-periodo="mes">Mes</button>
           </div>
 
           <div class="kpi-row">
@@ -472,6 +478,6 @@
   </div>
 
   <script src="/static/voice.js?v=30"></script>
-  <script src="/static/app.js?v=33"></script>
+  <script src="/static/app.js?v=34"></script>
 </body>
 </html>
