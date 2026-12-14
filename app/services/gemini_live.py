@@ -41,6 +41,7 @@ SYSTEM_INSTRUCTION = (
     "1) Llama de inmediato a agendar_cita con cliente, servicio, categoria, fecha_hora y adelanto_monto (si piden anticipo/adelanto).\n"
     "2) Si incluye adelanto_monto y devuelve ok=true, di únicamente una frase corta confirmando la cita y que el QR ya está en pantalla (NUNCA menciones número de referencia ni folio). Si falló (ok=false), explica brevemente el error.\n"
     "Cuando pregunten por las citas o por cuánto llevan vendido, llama a consultar_citas o consultar_resumen.\n"
+    "Cuando te pidan cambiar, mover o reagendar la fecha u hora de una cita existente, llama de inmediato a reagendar_cita con cliente y nueva_fecha_hora.\n"
     "Cuando recibas una notificación del sistema de pago recibido, anúncialo con entusiasmo y claridad."
 )
 
@@ -142,6 +143,26 @@ def _build_live_tools() -> list[dict[str, Any]]:
                     "parameters": {
                         "type": "object",
                         "properties": {},
+                    },
+                },
+                {
+                    "name": "reagendar_cita",
+                    "description": (
+                        "Cambia la fecha y hora de una cita activa existente de una clienta."
+                    ),
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "cliente": {
+                                "type": "string",
+                                "description": "Nombre de la clienta cuya cita se desea mover.",
+                            },
+                            "nueva_fecha_hora": {
+                                "type": "string",
+                                "description": "Nueva fecha y hora solicitada (ej. 'sábado 19 de diciembre 2026, 11:00 am').",
+                            },
+                        },
+                        "required": ["cliente", "nueva_fecha_hora"],
                     },
                 },
             ]

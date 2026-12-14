@@ -22,7 +22,7 @@
     href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap"
     rel="stylesheet"
   />
-  <link rel="stylesheet" href="/static/styles.css?v=31" />
+  <link rel="stylesheet" href="/static/styles.css?v=32" />
 </head>
 <body>
   <!-- Pre-app Split-Hero & Hamburger Login Drawer -->
@@ -375,6 +375,54 @@
           <ul id="view-citas-list" class="movements-list"></ul>
         </section>
 
+        <!-- Modal Editar Fecha/Hora de Cita -->
+        <div id="edit-cita-backdrop" class="cita-modal-backdrop hidden"></div>
+        <div id="edit-cita-modal" class="cita-modal hidden" role="dialog" aria-modal="true" aria-labelledby="edit-cita-title">
+          <div class="cita-modal-head">
+            <div>
+              <h3 id="edit-cita-title">Editar cita</h3>
+              <p id="edit-cita-sub" class="panel-sub"></p>
+            </div>
+            <button id="edit-cita-close" type="button" class="icon-close" aria-label="Cerrar editor de cita">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+            </button>
+          </div>
+          <form id="edit-cita-form" class="cita-modal-form">
+            <div class="cita-modal-grid">
+              <label class="cita-modal-field">
+                <span>Día</span>
+                <select id="edit-cita-dia" required></select>
+              </label>
+              <label class="cita-modal-field">
+                <span>Mes</span>
+                <select id="edit-cita-mes" required>
+                  <option value="enero">Enero</option>
+                  <option value="febrero">Febrero</option>
+                  <option value="marzo">Marzo</option>
+                  <option value="abril">Abril</option>
+                  <option value="mayo">Mayo</option>
+                  <option value="junio">Junio</option>
+                  <option value="julio">Julio</option>
+                  <option value="agosto">Agosto</option>
+                  <option value="septiembre">Septiembre</option>
+                  <option value="octubre">Octubre</option>
+                  <option value="noviembre">Noviembre</option>
+                  <option value="diciembre">Diciembre</option>
+                </select>
+              </label>
+              <label class="cita-modal-field">
+                <span>Hora</span>
+                <input id="edit-cita-hora" type="time" required />
+              </label>
+            </div>
+            <p id="edit-cita-err" class="cita-edit-err hidden" role="alert"></p>
+            <div class="cita-modal-actions">
+              <button id="edit-cita-cancel" type="button" class="btn-outline">Cancelar</button>
+              <button id="edit-cita-save" type="submit" class="btn-dark-pill" style="margin-top:0;">Guardar cambios</button>
+            </div>
+          </form>
+        </div>
+
         <!-- VIEW 3: Ingresos & Categorías -->
         <section id="view-ingresos" class="view view-panel hidden">
           <div class="panel-head">
@@ -477,7 +525,7 @@
     </div>
   </div>
 
-  <script src="/static/voice.js?v=31"></script>
-  <script src="/static/app.js?v=36"></script>
+  <script src="/static/voice.js?v=32"></script>
+  <script src="/static/app.js?v=37"></script>
 </body>
 </html>

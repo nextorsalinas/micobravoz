@@ -1494,9 +1494,105 @@ html, body {
 
 .cita-edit-err {
   margin: 0;
-  font-size: 0.76rem;
+  font-size: 0.78rem;
   color: #dc2626;
   font-weight: 500;
+}
+
+.cita-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(15, 23, 42, 0.45);
+  backdrop-filter: blur(2px);
+  z-index: 70;
+}
+
+.cita-modal {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: min(92vw, 420px);
+  background: var(--white);
+  border: 1px solid var(--slate-200);
+  border-radius: 18px;
+  box-shadow: 0 24px 48px rgba(15, 23, 42, 0.22);
+  padding: 20px;
+  z-index: 75;
+}
+
+.cita-modal-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.cita-modal-head h3 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 1.05rem;
+  color: var(--slate-900);
+}
+
+.cita-modal-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.cita-modal-grid {
+  display: grid;
+  grid-template-columns: 80px 1fr 118px;
+  gap: 10px;
+}
+
+.cita-modal-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.cita-modal-field span {
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: var(--slate-600);
+}
+
+.cita-modal-field select,
+.cita-modal-field input[type="time"] {
+  height: 40px;
+  padding: 0 10px;
+  border-radius: 10px;
+  border: 1.5px solid var(--slate-200);
+  background: var(--white);
+  color: var(--slate-900);
+  font-family: var(--font-sans);
+  font-size: 0.88rem;
+}
+
+.cita-modal-field select:focus,
+.cita-modal-field input[type="time"]:focus {
+  outline: none;
+  border-color: var(--brand);
+  box-shadow: 0 0 0 3px rgba(14, 165, 233, 0.14);
+}
+
+.cita-modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 4px;
+}
+
+@media (max-width: 440px) {
+  .cita-modal-grid {
+    grid-template-columns: 1fr 1fr;
+  }
+  .cita-modal-grid .cita-modal-field:last-child {
+    grid-column: 1 / -1;
+  }
 }
 
 .cita-actions {

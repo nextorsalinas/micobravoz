@@ -233,6 +233,59 @@ window.CobraVoiceClient = (() => {
         return { total: visible.length, citas: visible.slice(0, 10) };
       }
 
+      if (fnName === "reagendar_cita") {
+        const norm = (s) =>
+          String(s || "")
+            .toLowerCase()
+            .normalize("NFD")
+            .replace(/[\u0300-\u036f]/g, "")
+            .trim()
+            .replace(/\s+/g, " ");
+        const targetClient = norm(args.cliente);
+        const listResp = await fetch("/api/citas");
+        const list = await listResp.json().catch(() => []);
+        if (!listResp.ok || !Array.isArray(list)) {
+          return { ok: false, error: "No se pudieron consultar las citas para reagendar." };
+        }
+        const activeStates = new Set(["agendada", "pendiente_adelanto", "confirmada"]);
+        const match = list.find(
+          (c) =>
+            c &&
+            activeStates.has(c.estado) &&
+            (norm(c.cliente) === targetClient ||
+              norm(c.cliente).includes(targetClient) ||
+              targetClient.includes(norm(c.cliente)))
+        );
+        if (!match) {
+          return {
+            ok: false,
+            error: `No encontré ninguna cita activa para ${args.cliente || "esa clienta"}.`,
+          };
+        }
+        const updResp = await fetch(`/api/citas/${encodeURIComponent(match.id)}/fecha`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ fecha_hora: args.nueva_fecha_hora || "" }),
+        });
+        const updData = await updResp.json().catch(() => ({}));
+        if (!updResp.ok) {
+          const errMsg = extractErrorMessage(updData, "No se pudo cambiar el horario de la cita.");
+          if (handlers.onError) handlers.onError(errMsg);
+          return { ok: false, error: errMsg };
+        }
+        window.dispatchEvent(
+          new CustomEvent("cobravoz:tool_result", {
+            detail: { type: "cita_updated", payload: updData },
+          })
+        );
+        return {
+          ok: true,
+          cliente: updData.cliente,
+          servicio: updData.servicio,
+          fecha_hora: updData.fecha_hora,
+        };
+      }
+
       return { ok: false, error: `Herramienta desconocida: ${fnName}` };
     } catch (err) {
       return { ok: false, error: String(err && err.message ? err.message : err) };

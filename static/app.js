@@ -98,6 +98,17 @@
     viewMovementsList: document.getElementById("view-movements-list"),
     viewCitasList: document.getElementById("view-citas-list"),
     viewPendientesList: document.getElementById("view-pendientes-list"),
+    editCitaBackdrop: document.getElementById("edit-cita-backdrop"),
+    editCitaModal: document.getElementById("edit-cita-modal"),
+    editCitaSub: document.getElementById("edit-cita-sub"),
+    editCitaClose: document.getElementById("edit-cita-close"),
+    editCitaCancel: document.getElementById("edit-cita-cancel"),
+    editCitaForm: document.getElementById("edit-cita-form"),
+    editCitaDia: document.getElementById("edit-cita-dia"),
+    editCitaMes: document.getElementById("edit-cita-mes"),
+    editCitaHora: document.getElementById("edit-cita-hora"),
+    editCitaErr: document.getElementById("edit-cita-err"),
+    editCitaSave: document.getElementById("edit-cita-save"),
   };
 
   function formatMoney(value) {
@@ -313,6 +324,102 @@
     if (resp.ok) await refreshData();
   }
 
+  let editingCitaId = null;
+
+  if (els.editCitaDia && els.editCitaDia.options.length === 0) {
+    for (let d = 1; d <= 31; d += 1) {
+      const opt = document.createElement("option");
+      opt.value = String(d);
+      opt.textContent = String(d);
+      els.editCitaDia.appendChild(opt);
+    }
+  }
+
+  function closeEditCitaModal() {
+    editingCitaId = null;
+    if (els.editCitaBackdrop) els.editCitaBackdrop.classList.add("hidden");
+    if (els.editCitaModal) els.editCitaModal.classList.add("hidden");
+    if (els.editCitaErr) els.editCitaErr.classList.add("hidden");
+  }
+
+  function parseCitaToModalFields(fechaHora) {
+    const meses = [
+      "enero", "febrero", "marzo", "abril", "mayo", "junio",
+      "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre",
+    ];
+    const now = new Date();
+    let dia = now.getDate();
+    let mes = meses[now.getMonth()];
+    let hora = "12:00";
+
+    const raw = String(fechaHora || "").toLowerCase();
+    const dm = raw.match(/\b(\d{1,2})\s+de\s+(enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|octubre|noviembre|diciembre)\b/);
+    if (dm) {
+      dia = Math.min(31, Math.max(1, parseInt(dm[1], 10)));
+      mes = dm[2];
+    }
+    const tm = raw.match(/\b(\d{1,2}):(\d{2})\s*(am|pm)\b/);
+    if (tm) {
+      let hh = parseInt(tm[1], 10);
+      const mm = tm[2];
+      const ap = tm[3];
+      if (ap === "pm" && hh < 12) hh += 12;
+      if (ap === "am" && hh === 12) hh = 0;
+      hora = `${String(hh).padStart(2, "0")}:${mm}`;
+    }
+    return { dia: String(dia), mes, hora };
+  }
+
+  function openEditCitaModal(cita) {
+    if (!els.editCitaModal || !els.editCitaBackdrop) return;
+    editingCitaId = cita.id;
+    if (els.editCitaSub) {
+      els.editCitaSub.textContent = `${cita.cliente} · ${cita.servicio}`;
+    }
+    const parsed = parseCitaToModalFields(cita.fecha_hora);
+    if (els.editCitaDia) els.editCitaDia.value = parsed.dia;
+    if (els.editCitaMes) els.editCitaMes.value = parsed.mes;
+    if (els.editCitaHora) els.editCitaHora.value = parsed.hora;
+    if (els.editCitaErr) {
+      els.editCitaErr.textContent = "";
+      els.editCitaErr.classList.add("hidden");
+    }
+    if (els.editCitaSave) els.editCitaSave.disabled = false;
+    els.editCitaBackdrop.classList.remove("hidden");
+    els.editCitaModal.classList.remove("hidden");
+  }
+
+  [els.editCitaClose, els.editCitaCancel, els.editCitaBackdrop].forEach((el) => {
+    if (el) el.addEventListener("click", closeEditCitaModal);
+  });
+
+  if (els.editCitaForm) {
+    els.editCitaForm.addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      if (!editingCitaId) return;
+      const dia = els.editCitaDia ? els.editCitaDia.value : "";
+      const mes = els.editCitaMes ? els.editCitaMes.value : "";
+      const hora = els.editCitaHora ? els.editCitaHora.value : "";
+      if (!dia || !mes || !hora) return;
+
+      if (els.editCitaSave) els.editCitaSave.disabled = true;
+      if (els.editCitaErr) els.editCitaErr.classList.add("hidden");
+
+      const year = new Date().getFullYear();
+      const fechaTexto = `${dia} de ${mes} ${year} ${hora}`;
+      const res = await updateCitaFecha(editingCitaId, fechaTexto);
+      if (!res.ok) {
+        if (els.editCitaErr) {
+          els.editCitaErr.textContent = res.error;
+          els.editCitaErr.classList.remove("hidden");
+        }
+        if (els.editCitaSave) els.editCitaSave.disabled = false;
+        return;
+      }
+      closeEditCitaModal();
+    });
+  }
+
   async function updateCitaFecha(citaId, fechaHora) {
     const resp = await fetch(`/api/citas/${citaId}/fecha`, {
       method: "POST",
@@ -475,43 +582,7 @@
         editBtn.type = "button";
         editBtn.className = "mini-btn";
         editBtn.textContent = "Editar";
-        editBtn.addEventListener("click", () => {
-          const existingForm = left.querySelector(".cita-edit-form");
-          if (existingForm) {
-            existingForm.remove();
-            return;
-          }
-          const form = document.createElement("form");
-          form.className = "cita-edit-form";
-          form.innerHTML = `
-            <input type="text" class="cita-edit-input" value="${String(cita.fecha_hora || "").replace(/"/g, "&quot;")}" placeholder="Ej. sábado 19 de diciembre 11:00 am" required />
-            <div class="cita-edit-btns">
-              <button type="submit" class="mini-btn mini-btn-brand">Guardar</button>
-              <button type="button" class="mini-btn cita-edit-cancel">Cerrar</button>
-            </div>
-            <p class="cita-edit-err hidden" role="alert"></p>
-          `;
-          const input = form.querySelector(".cita-edit-input");
-          const errEl = form.querySelector(".cita-edit-err");
-          const saveBtn = form.querySelector("button[type='submit']");
-          form.querySelector(".cita-edit-cancel").addEventListener("click", () => form.remove());
-          form.addEventListener("submit", async (ev) => {
-            ev.preventDefault();
-            const val = input.value.trim();
-            if (!val) return;
-            saveBtn.disabled = true;
-            errEl.classList.add("hidden");
-            const res = await updateCitaFecha(cita.id, val);
-            if (!res.ok) {
-              errEl.textContent = res.error;
-              errEl.classList.remove("hidden");
-              saveBtn.disabled = false;
-            }
-          });
-          left.appendChild(form);
-          input.focus();
-          input.select();
-        });
+        editBtn.addEventListener("click", () => openEditCitaModal(cita));
         actions.appendChild(editBtn);
 
         const doneBtn = document.createElement("button");
@@ -785,6 +856,8 @@
       await refreshData();
     } else if (detail.type === "cita_created" && detail.payload) {
       renderCitaScheduled(detail.payload);
+      await refreshData();
+    } else if (detail.type === "cita_updated") {
       await refreshData();
     }
   });

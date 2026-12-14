@@ -449,8 +449,10 @@ def test_voice_js_uses_ephemeral_token_endpoint() -> None:
     assert "BidiGenerateContentConstrained" in content
     assert "/ws/voice" not in content
     assert "suppressNextAiTurn" not in content
+    assert "reagendar_cita" in content
     assert "listo, el qr ya está en pantalla" in SYSTEM_INSTRUCTION.lower()
     assert "moneda nacional" in SYSTEM_INSTRUCTION.lower()
+    assert "reagendar_cita" in SYSTEM_INSTRUCTION.lower()
     assert 'currency: "MXN"' not in app_content
     assert "state.cobros" not in app_content
     assert "state.movimientos" in app_content
