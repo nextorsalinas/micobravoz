@@ -498,14 +498,15 @@
       pill.classList.toggle("active", cat === state.selectedCategory);
     });
 
+    const paidMovimientos = state.movimientos.filter((m) => m.estado === "pagado");
     const filteredConceptos = state.selectedCategory
-      ? state.movimientos.filter((m) => m.categoria === state.selectedCategory)
-      : state.movimientos;
+      ? paidMovimientos.filter((m) => m.categoria === state.selectedCategory)
+      : paidMovimientos;
 
     renderMovementsInto(
       els.viewMovementsList,
       filteredConceptos,
-      `Sin movimientos hoy${state.selectedCategory ? ` en ${state.selectedCategory}` : ""}.`
+      `Sin cobros pagados hoy${state.selectedCategory ? ` en ${state.selectedCategory}` : ""}.`
     );
 
     const pendientesItems =
