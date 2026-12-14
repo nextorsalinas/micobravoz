@@ -8,6 +8,10 @@ from typing import Optional
 from app.config import Settings, get_settings
 from app.models import CitaCreate, CitaRecord, CobroCreate, CobroRecord
 from app.services.db import CobroRepository, utc_now_iso
+
+
+def _normalize_client(name: str) -> str:
+    return " ".join((name or "").lower().strip().split())
 from app.services.guardrails import find_recent_duplicate_pending, validate_amount
 from app.services.parser import classify_category
 from app.services.pey import PeyClient
@@ -26,6 +30,9 @@ async def execute_create_cobro(
     validated_amount = validate_amount(payload.amount, resolved.max_charge_amount)
     categoria = payload.categoria or classify_category(payload.concept)
 
+    resolved_cita_id = payload.cita_id
+    matched_cita: Optional[CitaRecord] = None
+
     if payload.external_ref:
         existing = repo.find_by_external_ref(payload.external_ref)
         if existing is not None:
@@ -42,6 +49,19 @@ async def execute_create_cobro(
         if duplicate is not None:
             await hub.broadcast_ui("cobro_created", duplicate.model_dump())
             return duplicate
+
+        if payload.tipo == "adelanto" and not resolved_cita_id:
+            target_client = _normalize_client(payload.cliente)
+            for candidate in repo.list_citas():
+                if (
+                    candidate.estado in {"agendada", "pendiente_adelanto"}
+                    and not candidate.adelanto_pagado
+                    and not candidate.codi_qr_id
+                    and _normalize_client(candidate.cliente) == target_client
+                ):
+                    matched_cita = candidate
+                    resolved_cita_id = candidate.id
+                    break
 
     qr_result = await pey_client.create_codi_qr(
         amount=validated_amount,
@@ -60,7 +80,7 @@ async def execute_create_cobro(
         categoria=categoria,
         tipo=payload.tipo,
         cita_fecha=payload.cita_fecha,
-        cita_id=payload.cita_id,
+        cita_id=resolved_cita_id,
         estado="pendiente",
         expiration=qr_result.expiration,
         qr_image_data_url=qr_result.qr_image_data_url,
@@ -71,8 +91,19 @@ async def execute_create_cobro(
     if payload.external_ref:
         return record
 
+    updated_cita: Optional[CitaRecord] = None
+    if matched_cita is not None:
+        updated_cita = repo.link_cobro_to_cita(
+            cita_id=matched_cita.id,
+            cobro_id=record.id,
+            codi_qr_id=record.codi_qr_id,
+            adelanto_monto=record.amount,
+        )
+
     resumen = repo.get_resumen_dia()
     await hub.broadcast_ui("cobro_created", record.model_dump())
+    if updated_cita is not None:
+        await hub.broadcast_ui("cita_updated", updated_cita.model_dump())
     await hub.broadcast_ui("resumen_updated", resumen.model_dump())
     return record
 

@@ -481,6 +481,40 @@ class CobroRepository:
             self._memory_citas[cita_id] = updated
         return updated
 
+    def link_cobro_to_cita(
+        self,
+        cita_id: str,
+        cobro_id: str,
+        codi_qr_id: str,
+        adelanto_monto: float,
+    ) -> Optional[CitaRecord]:
+        """Link a separately created advance charge to an existing appointment."""
+        current = self.get_cita(cita_id)
+        if current is None:
+            return None
+
+        next_estado: CitaStatus = (
+            "pendiente_adelanto" if current.estado == "agendada" else current.estado
+        )
+        updated = current.model_copy(
+            update={
+                "cobro_id": cobro_id,
+                "codi_qr_id": codi_qr_id,
+                "adelanto_monto": round(adelanto_monto, 2),
+                "estado": next_estado,
+            }
+        )
+        if self._citas_table is not None:
+            try:
+                self._citas_table.put_item(Item=_to_dynamo(updated.model_dump()))
+                return updated
+            except Exception as exc:
+                self._fallback_to_memory("link cobro to cita", exc)
+
+        with self._lock:
+            self._memory_citas[cita_id] = updated
+        return updated
+
     def confirm_cita_by_qr_id(self, codi_qr_id: str) -> Optional[CitaRecord]:
         """Confirm an appointment automatically when its advance QR is paid."""
         cita = self.find_cita_by_codi_qr_id(codi_qr_id)

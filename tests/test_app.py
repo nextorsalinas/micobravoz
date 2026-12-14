@@ -888,3 +888,75 @@ def test_tienda_and_cobravoz_tables_are_isolated(monkeypatch) -> None:
     assert resumen_after["conteo_pagados"] == 1
     assert resumen_after["total_pagado"] == 250.0
     assert len(relays) == 1
+
+
+def test_adelanto_cobro_auto_links_recent_cita_and_confirms_on_webhook() -> None:
+    raw_key = b"adelanto_link_wh_secret_32_bytes"
+    wh_secret = "whsec_" + base64.b64encode(raw_key).decode("ascii")
+    settings = _test_settings(webhook_secret=wh_secret)
+    app = create_app(
+        settings=settings,
+        repo=CobroRepository(settings, force_memory=True),
+        pey_client=PeyClient(settings, transport=_mock_pey_transport()),
+    )
+    client = TestClient(app)
+
+    cita_resp = client.post(
+        "/api/citas",
+        json={"cliente": "Liliana", "servicio": "Peinado", "fecha_hora": "Viernes 5pm"},
+    )
+    assert cita_resp.status_code == 200
+    cita_data = cita_resp.json()["cita"]
+    cita_id = cita_data["id"]
+    assert cita_data["estado"] == "agendada"
+
+    cobro_resp = client.post(
+        "/api/cobros",
+        json={
+            "amount": 0.5,
+            "concept": "Adelanto cita",
+            "cliente": "Liliana",
+            "categoria": "Peinados",
+            "tipo": "adelanto",
+        },
+    )
+    assert cobro_resp.status_code == 200
+    cobro = cobro_resp.json()
+    assert cobro["cita_id"] == cita_id
+
+    citas_mid = client.get("/api/citas").json()
+    assert citas_mid[0]["cobro_id"] == cobro["id"]
+    assert citas_mid[0]["codi_qr_id"] == cobro["codi_qr_id"]
+    assert citas_mid[0]["adelanto_monto"] == 0.5
+    assert citas_mid[0]["estado"] == "pendiente_adelanto"
+
+    raw_body = json.dumps(
+        {
+            "type": "codi.qr.payment_received",
+            "codiQrId": cobro["codi_qr_id"],
+            "transactionId": "TXN-LILIANA-1",
+            "datePaid": 1790724900,
+        }
+    ).encode("utf-8")
+    wh_id = "msg_adelanto_link_1"
+    wh_ts = "1790724905"
+    sig_b64 = base64.b64encode(
+        hmac.new(raw_key, f"{wh_id}.{wh_ts}.".encode("utf-8") + raw_body, hashlib.sha256).digest()
+    ).decode("ascii")
+    wh_resp = client.post(
+        "/webhooks/pey",
+        content=raw_body,
+        headers={
+            "webhook-id": wh_id,
+            "webhook-timestamp": wh_ts,
+            "webhook-signature": f"v1,{sig_b64}",
+            "Content-Type": "application/json",
+        },
+    )
+    assert wh_resp.status_code == 200
+    assert wh_resp.json()["newly_paid"] is True
+
+    citas_after = client.get("/api/citas").json()
+    assert citas_after[0]["estado"] == "confirmada"
+    assert citas_after[0]["adelanto_pagado"] is True
+    assert citas_after[0]["adelanto_monto"] == 0.5

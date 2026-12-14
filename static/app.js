@@ -311,6 +311,15 @@
     if (resp.ok) await refreshData();
   }
 
+  function normalizeName(val) {
+    return String(val || "")
+      .toLowerCase()
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .trim()
+      .replace(/\s+/g, " ");
+  }
+
   function renderCitasList() {
     const container = els.viewCitasList;
     if (!container) return;
@@ -330,10 +339,15 @@
       return;
     }
 
+    const usedPaidCobroIds = new Set();
+    items.forEach((c) => {
+      if (c.cobro_id) usedPaidCobroIds.add(c.cobro_id);
+    });
+
     items.forEach((cita) => {
       const li = document.createElement("li");
       li.className = `movement-item cita-card cita-state-${cita.estado}`;
-      const badge = citaStatusBadge(cita);
+      let badge = citaStatusBadge(cita);
 
       const left = document.createElement("div");
       left.innerHTML = `
@@ -341,15 +355,49 @@
         <div class="movement-sub"><span class="cita-time">${cita.fecha_hora}</span> · ${cita.categoria}</div>
       `;
 
-      const linkedPaidCobro = cita.cobro_id
-        ? (state.cobros || []).find((m) => m.id === cita.cobro_id && m.estado === "pagado")
-        : null;
-      const paidAmount =
-        cita.adelanto_pagado && Number(cita.adelanto_monto) > 0
-          ? Number(cita.adelanto_monto)
-          : linkedPaidCobro
-            ? Number(linkedPaidCobro.amount)
-            : 0;
+      let paidAmount = 0;
+      if (cita.adelanto_pagado && Number(cita.adelanto_monto) > 0) {
+        paidAmount = Number(cita.adelanto_monto);
+      } else {
+        const linkedPaidCobro = cita.cobro_id
+          ? (state.cobros || []).find((m) => m.id === cita.cobro_id && m.estado === "pagado")
+          : null;
+        if (linkedPaidCobro) {
+          paidAmount = Number(linkedPaidCobro.amount);
+          usedPaidCobroIds.add(linkedPaidCobro.id);
+        } else if (cita.estado === "agendada" || cita.estado === "pendiente_adelanto" || cita.estado === "confirmada") {
+          const targetClient = normalizeName(cita.cliente);
+          const citaTs = Date.parse(cita.created_at || "") || 0;
+          let bestCobro = null;
+          let bestDiff = Infinity;
+          (state.cobros || []).forEach((m) => {
+            if (
+              m.estado !== "pagado" ||
+              m.tipo !== "adelanto" ||
+              m.cita_id ||
+              usedPaidCobroIds.has(m.id) ||
+              normalizeName(m.cliente) !== targetClient
+            ) {
+              return;
+            }
+            const mTs = Date.parse(m.created_at || "") || 0;
+            const diff = Math.abs(mTs - citaTs);
+            if (diff <= 2 * 60 * 60 * 1000 && diff < bestDiff) {
+              bestDiff = diff;
+              bestCobro = m;
+            }
+          });
+          if (bestCobro) {
+            paidAmount = Number(bestCobro.amount);
+            usedPaidCobroIds.add(bestCobro.id);
+          }
+        }
+      }
+
+      if (paidAmount > 0 && (cita.estado === "agendada" || cita.estado === "pendiente_adelanto")) {
+        badge = { cls: "status-pagado", label: "Confirmada" };
+      }
+
       const paidHtml =
         paidAmount > 0
           ? `<div class="movement-title mono cita-paid-amount">Pagó ${formatMoney(paidAmount)}</div>`
