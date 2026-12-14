@@ -979,6 +979,7 @@
       els.orbWaves.classList.toggle("hidden", !conversing);
     }
     if (els.voicePillBtn) {
+      els.voicePillBtn.classList.remove("is-connecting");
       els.voicePillBtn.classList.toggle("is-cta", !conversing);
       els.voicePillBtn.classList.toggle("is-active", conversing);
     }
@@ -1013,10 +1014,14 @@
 
       hideError();
       els.voicePillBtn.disabled = true;
+      els.voicePillBtn.classList.add("is-connecting");
+      if (els.voicePillText) {
+        els.voicePillText.textContent = "Contactando a CobraVoz…";
+      }
       if (els.voiceOrb) {
         els.voiceOrb.classList.remove("conversing", "paused");
         els.voiceOrb.classList.add("connecting");
-        els.voiceOrb.style.setProperty("--wave-amp", "0.18");
+        els.voiceOrb.style.setProperty("--wave-amp", "0.28");
       }
       if (els.orbMicIcon && els.orbWaves) {
         els.orbMicIcon.classList.add("hidden");
@@ -1024,7 +1029,7 @@
       }
       liveRole = "status";
       liveBuffer = "";
-      setInputCaption("Conectando con CobraVoz…", true);
+      setInputCaption("Contactando a CobraVoz…", true);
 
       await window.CobraVoiceClient.start({
         onReady: () => {
@@ -1158,6 +1163,9 @@
 
     refreshData();
     connectEventsWs();
+    if (window.CobraVoiceClient && typeof window.CobraVoiceClient.prefetchToken === "function") {
+      window.CobraVoiceClient.prefetchToken();
+    }
   }
 
   function setupLoginGate() {

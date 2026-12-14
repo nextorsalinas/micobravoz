@@ -20,6 +20,56 @@ window.CobraVoiceClient = (() => {
   let awaitingGreeting = false;
   let greetingTimer = null;
   let unmuteTimer = null;
+  let prefetchedToken = null;
+  let prefetchedAt = 0;
+  let prefetchPromise = null;
+  const TOKEN_TTL_MS = 20 * 60 * 1000;
+
+  async function fetchFreshToken() {
+    const tokenResp = await fetch("/api/voice/token", { method: "POST" });
+    const parsed = await tokenResp.json().catch(() => ({}));
+    if (!tokenResp.ok || !parsed.token) {
+      const msg = extractErrorMessage(parsed, "No se pudo obtener el token de voz en vivo.");
+      throw new Error(msg);
+    }
+    return parsed;
+  }
+
+  function prefetchToken() {
+    if (prefetchedToken && Date.now() - prefetchedAt < TOKEN_TTL_MS) {
+      return Promise.resolve(prefetchedToken);
+    }
+    if (prefetchPromise) return prefetchPromise;
+    prefetchPromise = fetchFreshToken()
+      .then((data) => {
+        prefetchedToken = data;
+        prefetchedAt = Date.now();
+        return data;
+      })
+      .catch(() => null)
+      .finally(() => {
+        prefetchPromise = null;
+      });
+    return prefetchPromise;
+  }
+
+  async function consumeOrFetchToken() {
+    if (prefetchedToken && Date.now() - prefetchedAt < TOKEN_TTL_MS) {
+      const cached = prefetchedToken;
+      prefetchedToken = null;
+      prefetchedAt = 0;
+      return cached;
+    }
+    if (prefetchPromise) {
+      const awaited = await prefetchPromise;
+      if (awaited && awaited.token) {
+        prefetchedToken = null;
+        prefetchedAt = 0;
+        return awaited;
+      }
+    }
+    return await fetchFreshToken();
+  }
 
   function arrayBufferToBase64(buffer) {
     const bytes = new Uint8Array(buffer);
@@ -327,7 +377,7 @@ window.CobraVoiceClient = (() => {
 
     onAudioLevelCb = handlers.onAudioLevel || null;
 
-    try {
+    const audioInitPromise = (async () => {
       mediaStream = await requestMicStream();
       audioCtx = new AudioContext({ sampleRate: 16000 });
       if (audioCtx.state === "suspended") {
@@ -343,27 +393,22 @@ window.CobraVoiceClient = (() => {
       playbackGain.gain.value = 1.0;
       playbackGain.connect(analyser);
       playbackGain.connect(audioCtx.destination);
-    } catch (err) {
-      await stop();
-      handlers.onError(formatMicError(err));
-      return;
-    }
+    })();
+
+    const tokenPromise = consumeOrFetchToken();
 
     let tokenData;
     try {
-      const tokenResp = await fetch("/api/voice/token", { method: "POST" });
-      const parsed = await tokenResp.json().catch(() => ({}));
-      if (!tokenResp.ok || !parsed.token) {
-        const msg = extractErrorMessage(parsed, "No se pudo obtener el token de voz en vivo.");
-        await stop();
-        handlers.onError(msg);
-        if (handlers.onStopped) handlers.onStopped();
-        return;
-      }
-      tokenData = parsed;
+      const [, resolvedToken] = await Promise.all([audioInitPromise, tokenPromise]);
+      tokenData = resolvedToken;
     } catch (err) {
       await stop();
-      handlers.onError("Error de red al iniciar voz en vivo: " + (err && err.message ? err.message : err));
+      const isMicErr = err && err.name && /NotAllowed|Permission|NotFound|Devices|Overconstrained|Constraint|Security/i.test(err.name);
+      handlers.onError(
+        isMicErr
+          ? formatMicError(err)
+          : (err && err.message ? err.message : "Error de red al iniciar voz en vivo.")
+      );
       if (handlers.onStopped) handlers.onStopped();
       return;
     }
@@ -563,11 +608,14 @@ window.CobraVoiceClient = (() => {
       } catch (_) {}
       ws = null;
     }
+    setTimeout(() => {
+      if (!active) prefetchToken();
+    }, 1500);
   }
 
   function isActive() {
     return active;
   }
 
-  return { start, stop, isActive, setPaused, isPaused, announce };
+  return { start, stop, isActive, setPaused, isPaused, announce, prefetchToken };
 })();
