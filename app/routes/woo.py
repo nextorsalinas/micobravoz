@@ -141,6 +141,7 @@ async def get_woo_cobro_estado(referencia: str, request: Request) -> WooCobroEst
     return WooCobroEstado(
         referencia=referencia,
         estado=record.estado,
+        monto=record.amount,
         codi_qr_id=record.codi_qr_id,
         transaction_id=record.transaction_id,
         paid_at=record.paid_at,

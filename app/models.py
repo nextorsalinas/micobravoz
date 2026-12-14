@@ -240,6 +240,7 @@ class WooCobroEstado(BaseModel):
 
     referencia: str
     estado: ChargeStatus
+    monto: float = 0.0
     codi_qr_id: str
     transaction_id: Optional[str] = None
     paid_at: Optional[str] = None

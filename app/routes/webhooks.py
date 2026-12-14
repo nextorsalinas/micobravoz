@@ -28,7 +28,7 @@ def _format_paid_at(raw_date: object) -> str:
 
 async def _post_woo_webhook(
     url: str,
-    payload: dict[str, str],
+    payload: dict[str, object],
     headers: dict[str, str],
 ) -> httpx.Response:
     async with httpx.AsyncClient(timeout=8.0) as client:
@@ -42,9 +42,10 @@ async def _notify_woocommerce(settings: Settings, record: CobroRecord) -> None:
     headers = {"Content-Type": "application/json"}
     if settings.woocommerce_webhook_secret:
         headers["X-Cobravoz-Secret"] = settings.woocommerce_webhook_secret
-    payload = {
+    payload: dict[str, object] = {
         "referencia": record.external_ref,
         "estado": "pagado",
+        "monto": record.amount,
         "transaction_id": record.transaction_id or "",
     }
     try:

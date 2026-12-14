@@ -679,12 +679,14 @@ def test_woocommerce_checkout_qr_polling_and_webhook_relay(monkeypatch) -> None:
     estado_after = client.get("/cobros/WC-12-ABC123/estado")
     assert estado_after.status_code == 200
     assert estado_after.json()["estado"] == "pagado"
+    assert estado_after.json()["monto"] == 150.0
     assert estado_after.json()["transaction_id"] == "01TXNWOO1"
 
     assert len(captured) == 1
     assert captured[0]["url"] == "https://tienda.funifay.com/wp-json/cobravoz/v1/webhook"
     assert captured[0]["json"]["referencia"] == "WC-12-ABC123"
     assert captured[0]["json"]["estado"] == "pagado"
+    assert captured[0]["json"]["monto"] == 150.0
     assert captured[0]["headers"]["X-Cobravoz-Secret"] == "woo_secret_xyz"
 
 
@@ -784,6 +786,11 @@ def test_woocommerce_plugin_zip_package_contents() -> None:
         assert "cobravoz_demo_checkout" in php_src
         assert "cobravoz_codi_dispatch_ajax_estado" in php_src
         assert "cobravoz_codi_register_rest_webhook" in php_src
+        assert "cobravoz_webhook_disabled" in php_src
+        assert "_cobravoz_referencia_usada" in php_src
+        assert "delete_meta_data( '_cobravoz_referencia' )" in php_src
+        assert "monto_coincide" in php_src
+        assert "esc_html__( 'Referencia:', 'cobravoz-codi' )" not in php_src
         es_src = zf.read("cobravoz-codi/assets/checkout-es.js").decode("utf-8")
         assert "Información de contacto" in es_src
         assert "Realizar pedido" in es_src
