@@ -777,6 +777,8 @@ def test_woocommerce_plugin_zip_package_contents() -> None:
             "cobravoz-codi/assets/blocks.js",
             "cobravoz-codi/assets/checkout-es.js",
             "cobravoz-codi/assets/demo-direct.js",
+            "cobravoz-codi/assets/storefront.css",
+            "cobravoz-codi/assets/storefront.js",
             "cobravoz-codi/README.md",
         }.issubset(names)
         php_src = zf.read("cobravoz-codi/cobravoz-codi.php").decode("utf-8")
